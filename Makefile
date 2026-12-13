@@ -37,8 +37,15 @@ check: $(EXE) $(TEST_EXE)
 	python3 -m unittest discover -s tests -v
 
 certificate: $(EXE)
-	./$(EXE) interactive < solve.txt
+	printf '13803/10000 3 2\n' | ./$(EXE) generate > pre_certificate.jsonl
 	python3 stitch_certificate.py pre_certificate.jsonl proof_tree.json
 	python3 verify_certificate.py proof_tree.json
 
 .PHONY: clean all check certificate
+
+check-v2: $(EXE) $(TEST_EXE)
+	./$(TEST_EXE)
+	python3 -m unittest discover -s tests -p test_compat.py -v
+	python3 -m unittest discover -s tests -p test_v2.py -v
+
+.PHONY: check-v2

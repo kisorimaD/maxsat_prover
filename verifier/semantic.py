@@ -1,37 +1,102 @@
+"""Constructive identities, valid for every positive weight and tail valuation.
+
+An explicit variable is closed: it occurs only where shown, never inside an
+opaque tail or outside the local formula. Transformations preserve this contract.
+"""
+
+from collections import defaultdict
 from itertools import product
 
-import numpy as np
-
-from .formula import is_tail, variables
+from .formula import Clause, Formula
 
 
-def optimum_vector(formula, boundary_ids):
-    """OPT for every boundary valuation, computed independently and exactly."""
-    positions = {tail_id: index for index, tail_id in enumerate(boundary_ids)}
-    count = 1 << len(boundary_ids)
-    boundary_values = np.arange(count, dtype=np.uint64)
-    best = np.zeros(count, dtype=np.int16)
-    ids = variables(formula)
+def add(terms):
+    terms = [term for term in terms if term != 0]
+    if all(type(term) is int for term in terms):
+        return sum(terms)
+    return terms[0] if len(terms) == 1 else ("sum", *terms)
 
-    for values in product((False, True), repeat=len(ids)):
-        assignment = dict(zip(ids, values))
-        score = np.zeros(count, dtype=np.int16)
 
-        for clause in formula:
-            explicit_true = False
-            tail_mask = 0
-            for literal in clause:
-                if is_tail(literal):
-                    tail_mask |= 1 << positions[literal[1]]
-                elif assignment[abs(literal)] != (literal < 0):
-                    explicit_true = True
+def extremum(op, a, b):
+    if type(a) is int and type(b) is int:
+        return (min if op == "min" else max)(a, b)
+    return (op, a, b)
+
+
+def occurrences(formula):
+    result = defaultdict(list)
+    for clause in formula.clauses:
+        for lit in clause.literals:
+            result[lit].append(clause)
+    return result
+
+
+def substitute(formula, images):
+    """A Boolean image is constant; a signed integer image is a literal."""
+    offset, kept = [], []
+    for clause in formula.clauses:
+        if clause.weight == 0:
+            continue
+        literals = set()
+        for lit in clause.literals:
+            image = images.get(abs(lit), abs(lit))
+            if type(image) is bool:
+                if image == (lit > 0):
+                    offset.append(clause.weight)
                     break
+            else:
+                lit_image = image if lit > 0 else -image
+                if -lit_image in literals:
+                    offset.append(clause.weight)
+                    break
+                literals.add(lit_image)
+        else:
+            # Becoming tail-only says nothing about a clause's truth value.
+            if literals or clause.tails:
+                kept.append(Clause(clause.id, tuple(sorted(literals)), clause.tails, clause.weight))
+    return Formula(formula.next_id, tuple(kept)), add(offset)
 
-            if explicit_true:
-                score += 1
-            elif tail_mask:
-                score += (boundary_values & tail_mask) != 0
 
-        best = np.maximum(best, score)
+def assign(formula, truths):
+    return substitute(formula, {abs(lit): lit > 0 for lit in truths})
 
-    return best
+
+def resolve11(formula, pivot, a, b):
+    # With both tails false, OPT over the pivot is max(a,b); otherwise a+b.
+    remaining = tuple(c for c in formula.clauses if c.id not in (a.id, b.id))
+    literals = tuple(lit for lit in a.literals + b.literals if abs(lit) != pivot)
+    tails = tuple(sorted(set(a.tails) | set(b.tails)))
+    joined = Clause(formula.next_id, literals, tails, extremum("min", a.weight, b.weight))
+    residual, offset = substitute(Formula(formula.next_id + 1, remaining + (joined,)), {})
+    return residual, add([extremum("max", a.weight, b.weight), offset])
+
+
+def group_images(ids, rows):
+    """Recover a product of signed representative variables from its rows."""
+    bits = [tuple(bool(row & (1 << j)) for row in rows) for j in range(len(ids))]
+    images, representatives = {}, {}
+    for variable, column in zip(ids, bits):
+        if all(value == column[0] for value in column):
+            images[variable] = column[0]
+        elif column in representatives:
+            images[variable] = representatives[column]
+        elif (inverse := tuple(not value for value in column)) in representatives:
+            images[variable] = -representatives[inverse]
+        else:
+            representatives[column] = images[variable] = variable
+    projections = set(zip(*representatives)) if representatives else {()}
+    if projections != set(product((False, True), repeat=len(representatives))):
+        raise ValueError("group rows are not a full product of signed representatives")
+    return images
+
+
+def check_cover(formula, ids, covered):
+    # A monotone inclusion witness suffices for ALL positive weights: clauses
+    # outside the guaranteed sets have the same residual for the two rows.
+    guaranteed = []
+    for row in range(1 << len(ids)):
+        truths = {v if row & (1 << j) else -v for j, v in enumerate(ids)}
+        guaranteed.append({c.id for c in formula.clauses if truths.intersection(c.literals)})
+    for row, satisfied in enumerate(guaranteed):
+        if not any(satisfied <= guaranteed[other] for other in covered):
+            raise ValueError(f"cover misses undominated row {row}")

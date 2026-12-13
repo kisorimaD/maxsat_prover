@@ -1,1434 +1,374 @@
 #include "cnf.h"
-#include "cert_logger.h"
-#include "residual_search.h"
-#include "group_cover.h"
 
 #include <algorithm>
-#include <assert.h>
-#include <functional>
-#include <iostream>
-#include <limits>
-#include <memory>
-#include <cmath>
+#include <cstdlib>
 #include <set>
-#include <string>
-#include <unordered_set>
 #include <stdexcept>
 
-
-using namespace std;
-
-MaxSATSettingsType MaxSATSettings{true};
-
-map<int, string> ID2VAR;
-map<string, int> VAR2ID;
-int ID_COUNTER = 2;
-Literal UNKNOWN_LITERAL = Literal();
-Literal UNKNOWN_NOT_EMPTY_LITERAL = Literal(1, false);
-
-vector<LiteralDegType> POSSIBLE_LITERALS;
-
-Literal::Literal() : id(0), inv(false) {};
-
-Literal::Literal(string var, bool is_inv)
+namespace weighted {
+Weight Weight::number(cpp_int value)
 {
-    if (VAR2ID.count(var) != 0)
+    if (value < 0) throw std::invalid_argument("negative clause weights are unsupported");
+    Weight result;
+    result.value = std::move(value);
+    return result;
+}
+
+Weight Weight::input(Id parameter)
+{
+    Weight result;
+    result.kind = symbol;
+    result.parameter = parameter;
+    return result;
+}
+
+cpp_int Weight::evaluate(const std::map<Id, cpp_int> &inputs) const
+{
+    if (kind == constant) return value;
+    if (kind == symbol)
     {
-        id = VAR2ID[var];
-        inv = is_inv;
+        const auto &weight = inputs.at(parameter);
+        if (weight <= 0) throw std::invalid_argument("input weights must be positive");
+        return weight;
     }
-    else
+    if (kind == sum)
     {
-        id = ID_COUNTER;
-        ID_COUNTER++;
-
-        ID2VAR[id] = var;
-        VAR2ID[var] = id;
-
-        inv = is_inv;
+        cpp_int result = 0;
+        for (const auto &term : args) result += term.evaluate(inputs);
+        return result;
     }
+    auto a = args.at(0).evaluate(inputs), b = args.at(1).evaluate(inputs);
+    return kind == minimum ? std::min(a, b) : std::max(a, b);
 }
 
-Literal::Literal(int _id, bool is_inv)
+Weight add(std::vector<Weight> terms)
 {
-    id = _id;
-    inv = is_inv;
-}
-
-Literal Literal::neg() const { return Literal(id, !inv); }
-
-// Residual formulas are short-lived and may be materialized hundreds of
-// thousands of times.  Reuse immutable literal objects instead of allocating
-// a fresh Literal for every occurrence in every candidate grouping.
-Literal *intern_literal(int id, bool inv)
-{
-    static map<pair<int, bool>, unique_ptr<Literal>> pool;
-    pair<int, bool> key = {id, inv};
-    auto it = pool.find(key);
-    if (it == pool.end())
-        it = pool.emplace(key, make_unique<Literal>(id, inv)).first;
-    return it->second.get();
-}
-
-long long GLOBAL_NODE_ID_COUNTER = 0;
-int GLOBAL_TAIL_ATOM_COUNTER = 0;
-
-int fresh_tail_atom() { return ++GLOBAL_TAIL_ATOM_COUNTER; }
-
-CNF::CNF()
-{
-    node_id = ++GLOBAL_NODE_ID_COUNTER;
-}
-
-CNF::CNF(CNF &cnf)
-{
-    node_id = ++GLOBAL_NODE_ID_COUNTER;
-    clauses.resize(cnf.clauses.size());
-    for (int i = 0; i < (int)clauses.size(); ++i)
+    terms.erase(std::remove_if(terms.begin(), terms.end(), [](const Weight &term) {
+        return term.kind == Weight::constant && term.value == 0;
+    }), terms.end());
+    if (terms.size() == 1) return std::move(terms.front());
+    if (std::all_of(terms.begin(), terms.end(), [](const Weight &term) {
+        return term.kind == Weight::constant;
+    }))
     {
-        clauses[i] = new Clause(*cnf.clauses[i]);
+        cpp_int value = 0;
+        for (const auto &term : terms) value += term.value;
+        return Weight::number(std::move(value));
     }
+    Weight result;
+    result.kind = Weight::sum;
+    result.args = std::move(terms);
+    return result;
 }
 
-std::vector<std::vector<int>> CNF::get_snapshot()
+Weight extremum(Weight::Kind kind, const Weight &a, const Weight &b)
 {
-    std::vector<std::vector<int>> snap;
-    for (Clause *c : clauses)
-    {
-        std::vector<int> cl_snap;
-        for (Literal *l : c->lits)
+    if (a.kind == Weight::constant && b.kind == Weight::constant)
+        return Weight::number(kind == Weight::minimum ? std::min(a.value, b.value)
+                                                      : std::max(a.value, b.value));
+    Weight result;
+    result.kind = kind;
+    result.args = {a, b};
+    return result;
+}
+
+std::map<int, Occurrences> occurrences(const Formula &formula)
+{
+    std::map<int, Occurrences> result;
+    for (const auto &clause : formula.clauses)
+        for (int lit : clause.literals)
         {
-            if (l->id == 0 || l->id == 1)
-                cl_snap.push_back(l->id);
-            else
-                cl_snap.push_back((l->inv ? -1 : 1) * l->id);
+            auto &occ = result[std::abs(lit)];
+            (lit > 0 ? occ.positive : occ.negative).push_back(&clause);
         }
-        snap.push_back(cl_snap);
-    }
-    return snap;
-}
-
-std::vector<std::vector<int>> CNF::get_cert_snapshot() const
-{
-    std::vector<std::vector<int>> snap;
-    for (Clause *c : clauses)
-    {
-        std::vector<int> cl_snap;
-        for (Literal *l : c->lits)
-            if (!is_any_unknown_literal(l))
-                cl_snap.push_back((l->inv ? -1 : 1) * l->id);
-        for (auto const &[tail_id, nonempty] : c->tail_atoms)
-            cl_snap.push_back((nonempty ? SNAP_TAIL_NONEMPTY_BASE
-                                        : SNAP_TAIL_ANY_BASE) + tail_id);
-        snap.push_back(cl_snap);
-    }
-    return snap;
-}
-
-bool is_A_subset_of_B(int A, int B)
-{
-    int A_without_B = (A | B) ^ B;
-
-    return A_without_B == 0;
-}
-
-void validate_degree(int positive, int negative, LitType type)
-{
-    if (positive < 1 || negative < 1 || positive > MAX_MASK_BITS ||
-        negative > MAX_MASK_BITS - positive)
-        throw invalid_argument("degrees must be positive and total at most 30");
-    if (type == SINGLETON && negative != 1)
-        throw invalid_argument("SINGLETON requires negative degree 1");
-}
-
-static void validate_mask_input(const CNF &cnf, const vector<int> &ids)
-{
-    if (cnf.clauses.size() > MAX_MASK_BITS || ids.size() > MAX_MASK_BITS)
-        throw invalid_argument("branch masks support at most 30 clauses and 30 variables");
-    set<int> unique_ids(ids.begin(), ids.end());
-    if (unique_ids.size() != ids.size() ||
-        any_of(ids.begin(), ids.end(), [](int id) { return id < 2; }))
-        throw invalid_argument("branch variables must be distinct ordinary IDs");
-}
-
-int count_set_bits(int n)
-{
-    int cnt = 0;
-    while (n)
-    {
-        n &= (n - 1);
-        cnt++;
-    }
-    return cnt;
+    return result;
 }
 
 namespace {
-struct AssignmentSelection
-{
-    vector<int> retained_masks;
-    vector<int> decreases;
-    map<int, int> subsumptions;
-};
+// An image {0, b} denotes a constant; otherwise its sign is significant.
+using Image = std::pair<int, bool>;
 
-AssignmentSelection select_assignments(const CNF &cnf, const vector<int> &ids)
+Transition substitute(const Formula &formula, const std::map<int, Image> &image)
 {
-    validate_mask_input(cnf, ids);
-    const int assignment_count = 1 << ids.size();
-    const int clause_count = cnf.clauses.size();
-    map<int, int> variable_index;
-    for (int i = 0; i < (int)ids.size(); ++i)
-        variable_index[ids[i]] = i;
-
-    struct AssignmentScore
+    Transition result{{{}, formula.next_id}, {}, 0};
+    std::vector<Weight> terms;
+    for (const auto &clause : formula.clauses)
     {
-        int satisfied_mask = 0;
-        int satisfied_count = 0;
-        int empty_count = 0;
-    };
-    vector<AssignmentScore> scores(assignment_count);
-    for (int mask = 0; mask < assignment_count; ++mask)
-    {
-        auto &score = scores[mask];
-        for (int index = 0; index < clause_count; ++index)
+        if (clause.weight.kind == Weight::constant && clause.weight.value == 0) continue;
+        std::set<int> literals;
+        bool satisfied = false;
+        for (int lit : clause.literals)
         {
-            bool satisfied = false;
-            bool has_unassigned_literal = false;
-            for (const Literal *literal : cnf.clauses[index]->lits)
+            auto it = image.find(std::abs(lit));
+            if (it != image.end())
             {
-                auto variable = variable_index.find(literal->id);
-                if (variable == variable_index.end())
-                    has_unassigned_literal = true;
-                else if (bool((mask >> variable->second) & 1) != literal->inv)
+                auto [representative, flip_or_value] = it->second;
+                if (!representative)
                 {
-                    satisfied = true;
-                    break;
-                }
-            }
-
-            if (satisfied)
-            {
-                score.satisfied_mask |= 1 << index;
-                ++score.satisfied_count;
-            }
-            else if (!has_unassigned_literal)
-                ++score.empty_count;
-        }
-    }
-
-    AssignmentSelection result;
-    for (int mask = 0; mask < assignment_count; ++mask)
-    {
-        const auto &score = scores[mask];
-        int max_satisfied = clause_count - score.empty_count;
-        bool dominated = false;
-        for (int other = 0; other < assignment_count; ++other)
-        {
-            const auto &competing = scores[other];
-            // Among assignments with the same satisfied clauses, keep the
-            // lower mask. The same ordering breaks ties in mutual dominance.
-            if (other == mask ||
-                (score.satisfied_mask == competing.satisfied_mask && other > mask))
-                continue;
-            if (competing.satisfied_count >= max_satisfied)
-            {
-                if (clause_count - competing.empty_count <= score.satisfied_count &&
-                    other > mask)
+                    if (flip_or_value == (lit > 0))
+                    {
+                        satisfied = true;
+                        break;
+                    }
                     continue;
+                }
+                lit = flip_or_value != (lit < 0) ? -representative : representative;
             }
-            else if (!is_A_subset_of_B(score.satisfied_mask, competing.satisfied_mask))
-                continue;
-
-            result.subsumptions.emplace(mask, other);
-            dominated = true;
-            break;
+            if (literals.count(-lit))
+            {
+                satisfied = true;
+                break;
+            }
+            literals.insert(lit);
         }
-        if (!dominated)
-        {
-            result.retained_masks.push_back(mask);
-            result.decreases.push_back(score.satisfied_count + score.empty_count);
-        }
+        if (satisfied)
+            terms.push_back(clause.weight);
+        else if (!literals.empty() || !clause.tails.empty())
+            result.residual.clauses.push_back({clause.id, {literals.begin(), literals.end()},
+                                               clause.tails, clause.weight});
     }
+    result.offset = add(std::move(terms));
+    result.decrease = formula.clauses.size() - result.residual.clauses.size();
     return result;
+}
+
+void add_input(Formula &formula, std::vector<int> literals)
+{
+    Id id = formula.next_id++;
+    std::sort(literals.begin(), literals.end());
+    formula.clauses.push_back({id, std::move(literals), {{id, false}}, Weight::input(id)});
 }
 } // namespace
 
-ProofNode CNF::branch(vector<int> ids)
+Transition normalize(const Formula &formula) { return substitute(formula, {}); }
+
+Transition assign(const Formula &formula, const std::vector<int> &truths)
 {
-    auto selected = select_assignments(*this, ids);
-    ProofNode node(move(selected.decreases));
-    node.formula_snapshot = get_cert_snapshot();
-    node.subsumptions = move(selected.subsumptions);
-
-    node.type = "enumeration";
-
-    map<int, int> id_to_index;
-    for (int i = 0; i < (int)ids.size(); ++i) id_to_index[ids[i]] = i;
-    for (int mask : selected.retained_masks)
+    std::map<int, Image> image;
+    for (int lit : truths)
     {
-        vector<vector<int>> residual;
-        int offset = 0;
-        int decrease = 0;
-        for (Clause *clause : clauses)
+        if (!lit) throw std::invalid_argument("zero assignment literal");
+        auto [it, inserted] = image.emplace(std::abs(lit), Image{0, lit > 0});
+        if (!inserted && it->second.second != (lit > 0))
+            throw std::invalid_argument("contradictory assignment");
+    }
+    return substitute(formula, image);
+}
+
+Transition materialize_group_residual(const Formula &formula, const std::vector<int> &ids,
+                                      const std::vector<int> &rows)
+{
+    if (ids.empty() || ids.size() > MAX_GROUP_VARIABLES || rows.empty() || rows.size() > (1u << ids.size()) ||
+        std::set<int>(ids.begin(), ids.end()).size() != ids.size() ||
+        std::any_of(ids.begin(), ids.end(), [](int id) { return id <= 0; }) ||
+        std::set<int>(rows.begin(), rows.end()).size() != rows.size() ||
+        std::any_of(rows.begin(), rows.end(), [&](int row) { return row < 0 || row >= (1 << ids.size()); }))
+        throw std::invalid_argument("invalid substitution group dimensions");
+
+    unsigned int full = (1u << rows.size()) - 1;
+    std::map<unsigned int, int> representatives;
+    std::map<int, Image> image;
+    for (std::size_t i = 0; i < ids.size(); ++i)
+    {
+        unsigned int column = 0;
+        for (std::size_t j = 0; j < rows.size(); ++j)
+            if ((rows[j] >> i) & 1) column |= 1u << j;
+        if (column == 0 || column == full)
+            image[ids[i]] = {0, column == full};
+        else if (auto same = representatives.find(column); same != representatives.end())
+            image[ids[i]] = {same->second, false};
+        else if (auto inverse = representatives.find(full ^ column); inverse != representatives.end())
+            image[ids[i]] = {inverse->second, true};
+        else
         {
-            bool satisfied = false;
-            vector<int> child_clause;
-            for (Literal *lit : clause->lits)
+            representatives.emplace(column, ids[i]);
+            image[ids[i]] = {ids[i], false};
+        }
+    }
+    // Distinct rows have distinct projections on the representatives; the
+    // cardinality check therefore implies the full Boolean product.
+    if (rows.size() != (1u << representatives.size()))
+        throw std::invalid_argument("substitution representatives are not independent");
+    return substitute(formula, image);
+}
+
+std::vector<int> undominated_rows(const Formula &formula, const std::vector<int> &ids)
+{
+    if (ids.empty() || ids.size() > MAX_GROUP_VARIABLES) throw std::invalid_argument("invalid cover size");
+    std::map<int, std::size_t> positions;
+    for (std::size_t i = 0; i < ids.size(); ++i) positions.emplace(ids[i], i);
+    std::vector<std::set<Id>> satisfied(1u << ids.size());
+    for (std::size_t row = 0; row < satisfied.size(); ++row)
+        for (const auto &clause : formula.clauses)
+            for (int lit : clause.literals)
             {
-                if (is_any_unknown_literal(lit)) continue;
-                auto it = id_to_index.find(lit->id);
-                if (it == id_to_index.end())
-                    child_clause.push_back((lit->inv ? -1 : 1) * lit->id);
-                else
+                auto it = positions.find(std::abs(lit));
+                if (it != positions.end() && bool((row >> it->second) & 1) == (lit > 0))
                 {
-                    bool value = ((mask >> it->second) & 1) != 0;
-                    if (value != lit->inv) satisfied = true;
-                }
-            }
-            if (satisfied)
-            {
-                ++offset;
-                ++decrease;
-                continue;
-            }
-            for (auto const &[tail_id, nonempty] : clause->tail_atoms)
-                child_clause.push_back((nonempty ? SNAP_TAIL_NONEMPTY_BASE
-                                                 : SNAP_TAIL_ANY_BASE) + tail_id);
-            if (child_clause.empty())
-            {
-                ++decrease;
-                continue;
-            }
-            residual.push_back(move(child_clause));
-        }
-
-        ProofNode call({0});
-        call.tau = 100.0;
-        call.formula_snapshot = residual;
-        ProofAlternative alternative;
-        alternative.offset = offset;
-        alternative.decrease = decrease;
-        alternative.represented_masks = {mask};
-        alternative.proof = make_shared<ProofNode>(move(call));
-        node.alternatives.push_back(move(alternative));
-    }
-
-    return node;
-}
-
-bool is_any_unknown_literal(const Literal *l)
-{
-    return l == &UNKNOWN_LITERAL || l == &UNKNOWN_NOT_EMPTY_LITERAL;
-}
-
-map<int, FormulaVarStats> analyze_formula(const CNF &cnf)
-{
-    map<int, FormulaVarStats> stats;
-
-    for (int clause_idx = 0; clause_idx < (int)cnf.clauses.size(); ++clause_idx)
-    {
-        Clause *clause = cnf.clauses[clause_idx];
-        set<int> named_ids;
-        int named_literal_count = 0;
-        bool has_unknown = false;
-        bool has_not_empty = false;
-
-        for (Literal *lit : clause->lits)
-        {
-            if (lit == &UNKNOWN_LITERAL)
-            {
-                has_unknown = true;
-                continue;
-            }
-            if (lit == &UNKNOWN_NOT_EMPTY_LITERAL)
-            {
-                has_not_empty = true;
-                continue;
-            }
-            named_ids.insert(lit->id);
-            named_literal_count++;
-            stats[lit->id];
-        }
-
-        bool is_unit = !has_unknown && !has_not_empty && named_literal_count == 1;
-
-        for (Literal *lit : clause->lits)
-        {
-            if (is_any_unknown_literal(lit))
-                continue;
-
-            FormulaVarStats &st = stats[lit->id];
-            int local_D = (int)named_ids.size() - 1 + (has_not_empty ? 1 : 0);
-            if (lit->inv)
-            {
-                st.neg_count++;
-                st.neg_indices.push_back(clause_idx);
-                st.neg_min_D = min(st.neg_min_D, local_D);
-                if (is_unit) st.neg_unit_count++;
-            }
-            else
-            {
-                st.pos_count++;
-                st.pos_indices.push_back(clause_idx);
-                st.pos_min_D = min(st.pos_min_D, local_D);
-                if (is_unit) st.pos_unit_count++;
-            }
-        }
-    }
-
-    return stats;
-}
-
-void destroy_cnf(CNF *cnf)
-{
-    if (!cnf) return;
-    for (Clause *clause : cnf->clauses)
-        delete clause;
-    delete cnf;
-}
-
-GroupResidual materialize_group_residual(const CNF &cnf,
-                                         const vector<int> &ids,
-                                         const vector<int> &group_masks)
-{
-    GroupResidual result;
-    try { validate_mask_input(cnf, ids); }
-    catch (const invalid_argument &error) { result.error = error.what(); return result; }
-    int k = (int)ids.size();
-    int group_size = (int)group_masks.size();
-
-    if (group_size == 0 || (group_size & (group_size - 1)) != 0)
-    {
-        result.error = "group size is not a positive power of two";
-        return result;
-    }
-    if (group_size > MAX_MASK_BITS)
-    {
-        result.error = "group residual currently requires masks narrower than 31 bits";
-        return result;
-    }
-
-    set<int> unique_masks(group_masks.begin(), group_masks.end());
-    if (any_of(group_masks.begin(), group_masks.end(),
-               [k](int mask) { return mask < 0 || mask >= (1 << k); }))
-    {
-        result.error = "group assignment mask out of range";
-        return result;
-    }
-    if ((int)unique_masks.size() != group_size)
-    {
-        result.error = "group contains duplicate assignments";
-        return result;
-    }
-
-    map<int, int> id_to_index;
-    for (int j = 0; j < k; ++j)
-        id_to_index[ids[j]] = j;
-
-    vector<int> columns(k, 0);
-    for (int j = 0; j < k; ++j)
-        for (int row = 0; row < group_size; ++row)
-            if ((group_masks[row] >> j) & 1)
-                columns[j] |= (1 << row);
-
-    int all_ones = (1 << group_size) - 1;
-    vector<int> repr_id(k, -1);
-    vector<bool> repr_inv(k, false);
-    int free_variables = 0;
-
-    for (int j = 0; j < k; ++j)
-    {
-        if (columns[j] == 0 || columns[j] == all_ones)
-        {
-            // For fixed variables, the bool stores the fixed truth value.
-            result.representative_map[ids[j]] = {-1, columns[j] == all_ones};
-            continue;
-        }
-
-        if (count_set_bits(columns[j]) * 2 != group_size)
-        {
-            result.error = "a non-constant group column is not balanced";
-            return result;
-        }
-
-        bool found = false;
-        for (int previous = 0; previous < j; ++previous)
-        {
-            if (repr_id[previous] == -1)
-                continue;
-
-            int representative_column = columns[previous];
-            if (repr_inv[previous])
-                representative_column = (~representative_column) & all_ones;
-
-            if (columns[j] == representative_column)
-            {
-                repr_id[j] = repr_id[previous];
-                repr_inv[j] = false;
-                found = true;
-                break;
-            }
-            if (columns[j] == ((~representative_column) & all_ones))
-            {
-                repr_id[j] = repr_id[previous];
-                repr_inv[j] = true;
-                found = true;
-                break;
-            }
-        }
-
-        if (!found)
-        {
-            repr_id[j] = ids[j];
-            repr_inv[j] = false;
-            free_variables++;
-        }
-        result.representative_map[ids[j]] = {repr_id[j], repr_inv[j]};
-    }
-
-    if (group_size != (1 << free_variables))
-    {
-        result.error = "group is not representable by constants and signed representatives";
-        return result;
-    }
-
-    int common_satisfied = 0;
-    int common_empty = 0;
-    for (int clause_idx = 0; clause_idx < (int)cnf.clauses.size(); ++clause_idx)
-    {
-        Clause *clause = cnf.clauses[clause_idx];
-        bool satisfied_in_all_rows = true;
-        bool empty_in_all_rows = true;
-
-        for (int row_mask : group_masks)
-        {
-            bool satisfied = false;
-            bool has_unassigned_literal = false;
-            for (Literal *lit : clause->lits)
-            {
-                auto branch_it = id_to_index.find(lit->id);
-                if (branch_it == id_to_index.end())
-                {
-                    has_unassigned_literal = true;
-                    continue;
-                }
-
-                bool value = ((row_mask >> branch_it->second) & 1) != 0;
-                if (value != lit->inv)
-                {
-                    satisfied = true;
+                    satisfied[row].insert(clause.id);
                     break;
                 }
             }
-            satisfied_in_all_rows = satisfied_in_all_rows && satisfied;
-            empty_in_all_rows = empty_in_all_rows && !satisfied && !has_unassigned_literal;
-        }
-
-        if (satisfied_in_all_rows)
-            common_satisfied |= (1 << clause_idx);
-        if (empty_in_all_rows)
-            common_empty |= (1 << clause_idx);
-    }
-
-    result.common_satisfied_mask = common_satisfied;
-    result.common_empty_mask = common_empty;
-    result.base_decrease = count_set_bits(common_satisfied) + count_set_bits(common_empty);
-    result.cnf = new CNF();
-
-    for (int clause_idx = 0; clause_idx < (int)cnf.clauses.size(); ++clause_idx)
+    std::vector<int> result;
+    for (std::size_t row = 0; row < satisfied.size(); ++row)
     {
-        if (((common_satisfied | common_empty) >> clause_idx) & 1)
-            continue;
-
-        vector<Literal *> transformed;
-        map<int, int> polarity_mask;
-        bool became_satisfied = false;
-
-        for (Literal *lit : cnf.clauses[clause_idx]->lits)
-        {
-            if (is_any_unknown_literal(lit))
+        bool dominated = false;
+        for (std::size_t other = 0; other < satisfied.size(); ++other)
+            if ((satisfied[other].size() > satisfied[row].size() ||
+                 (satisfied[other].size() == satisfied[row].size() && other < row)) &&
+                std::includes(satisfied[other].begin(), satisfied[other].end(),
+                              satisfied[row].begin(), satisfied[row].end()))
             {
-                transformed.push_back(lit);
-                continue;
+                dominated = true;
+                break;
             }
-
-            auto image_it = result.representative_map.find(lit->id);
-            if (image_it == result.representative_map.end())
-            {
-                transformed.push_back(lit);
-                polarity_mask[lit->id] |= lit->inv ? 2 : 1;
-                continue;
-            }
-
-            int image_id = image_it->second.first;
-            bool image_flag = image_it->second.second;
-            if (image_id == -1)
-            {
-                bool literal_value = image_flag != lit->inv;
-                if (literal_value)
-                {
-                    became_satisfied = true;
-                    break;
-                }
-                continue;
-            }
-
-            bool image_inv = lit->inv ^ image_flag;
-            transformed.push_back(intern_literal(image_id, image_inv));
-            polarity_mask[image_id] |= image_inv ? 2 : 1;
-        }
-
-        bool tautology = false;
-        for (auto const &[id, polarities] : polarity_mask)
-            if (polarities == 3)
-                tautology = true;
-
-        if (became_satisfied || tautology || transformed.empty())
-        {
-            result.error = "materialization found an unaccounted common clause";
-            destroy_cnf(result.cnf);
-            result.cnf = nullptr;
-            return result;
-        }
-
-        result.cnf->clauses.push_back(
-            new Clause(transformed, cnf.clauses[clause_idx]->tail_atoms));
+        if (!dominated) result.push_back(static_cast<int>(row));
     }
-
-    result.valid = true;
     return result;
 }
 
-// Проверяет корректность одной группы подстановок для k переменных ветвления.
-//
-// group_masks — набор масок (каждая маска — k-битное число, бит j = значение ids[j]).
-// k           — число переменных ветвления.
-// diag        — выходная строка с диагностикой при ошибке.
-//
-// Возвращает true, если группа корректна.
-bool check_group_validity(const vector<int>& group_masks, int k, string& diag)
+Formula root_formula(unsigned positive, unsigned negative, bool minority_unit)
 {
-    if (k < 0 || k > MAX_MASK_BITS || group_masks.size() > MAX_MASK_BITS)
-    {
-        diag = "group masks support at most 30 bits";
-        return false;
-    }
-    if (set<int>(group_masks.begin(), group_masks.end()).size() != group_masks.size() ||
-        any_of(group_masks.begin(), group_masks.end(),
-               [k](int mask) { return mask < 0 || mask >= (1 << k); }))
-    {
-        diag = "duplicate or out-of-range assignment mask";
-        return false;
-    }
-    int gsz = (int)group_masks.size();
-
-    if (gsz == 0)
-    {
-        diag = "Пустая группа";
-        return false;
-    }
-
-    // Быстрая проверка: размер должен быть степенью двойки
-    if ((gsz & (gsz - 1)) != 0)
-    {
-        diag = "Размер группы (" + to_string(gsz) + ") не является степенью двойки";
-        return false;
-    }
-
-    int all_ones = (1 << gsz) - 1;
-
-    // Вычисляем столбики: column[j] — битмаска значений переменной j
-    vector<int> column(k, 0);
-    for (int j = 0; j < k; ++j)
-        for (int s = 0; s < gsz; ++s)
-            if ((group_masks[s] >> j) & 1)
-                column[j] |= (1 << s);
-
-    // Классифицируем переменные и ищем представителей
-    vector<int>  repr_id(k, -1);   // -1 = константа
-    vector<bool> repr_inv(k, false);
-    int num_free_vars = 0;
-
-    for (int j = 0; j < k; ++j)
-    {
-        if (column[j] == 0 || column[j] == all_ones)
-            continue; // константа
-
-        // Проверка баланса
-        int ones = count_set_bits(column[j]);
-        if (ones * 2 != gsz)
-        {
-            diag = "Переменная " + to_string(j) + " (столбик 0b";
-            for (int s = gsz - 1; s >= 0; --s)
-                diag += ((column[j] >> s) & 1) ? "1" : "0";
-            diag += ") имеет " + to_string(ones) + " единиц из " +
-                    to_string(gsz) + " (требуется ровно " + to_string(gsz / 2) + ")";
-            return false;
-        }
-
-        // Ищем представителя среди j' < j
-        bool found_repr = false;
-        for (int jp = 0; jp < j; ++jp)
-        {
-            if (repr_id[jp] == -1)
-                continue; // jp — константа
-
-            int base_col = column[jp];
-            if (repr_inv[jp])
-                base_col = (~base_col) & all_ones;
-
-            if (base_col == column[j])
-            {
-                repr_id[j]  = repr_id[jp];
-                repr_inv[j] = false;
-                found_repr  = true;
-                break;
-            }
-            if ((~base_col & all_ones) == column[j])
-            {
-                repr_id[j]  = repr_id[jp];
-                repr_inv[j] = true;
-                found_repr  = true;
-                break;
-            }
-        }
-
-        if (!found_repr)
-        {
-            repr_id[j]  = j; // используем индекс как id представителя
-            repr_inv[j] = false;
-            num_free_vars++;
-        }
-    }
-
-    // Финальная проверка: partition_size == 2^num_free_vars
-    if (gsz != (1 << num_free_vars))
-    {
-        diag = "partition_size=" + to_string(gsz) +
-               " != 2^num_free_vars=2^" + to_string(num_free_vars) +
-               "=" + to_string(1 << num_free_vars) +
-               ". Столбики переменных: [";
-        for (int j = 0; j < k; ++j)
-        {
-            diag += "var" + to_string(j) + "=0b";
-            for (int s = gsz - 1; s >= 0; --s)
-                diag += ((column[j] >> s) & 1) ? "1" : "0";
-            if (j + 1 < k) diag += ", ";
-        }
-        diag += "]";
-        return false;
-    }
-
-    return true;
+    if (!positive || !negative || positive > 30 || negative > 30 ||
+        positive + negative > 30 || (minority_unit && negative != 1))
+        throw std::invalid_argument("expected positive degrees summing to at most 30; unit requires negative degree 1");
+    Formula formula;
+    for (unsigned i = 0; i < positive; ++i) add_input(formula, {1});
+    for (unsigned i = 0; i < negative; ++i) add_input(formula, {-1});
+    if (minority_unit) formula.clauses.back().tails.clear();
+    return formula;
 }
 
-ProofNode CNF::branch_group(vector<int> ids, bool construct_proof, double q)
+std::vector<TemplateCase> baseline_cases()
 {
-    auto selected = select_assignments(*this, ids);
-    int k = ids.size();
-    const auto &masks = selected.retained_masks;
-
-    struct GroupWitness {
-        string rule;
-        vector<int> claimed_vector;
-        shared_ptr<const ProofNode> residual_proof;
-    };
-    struct Candidate {
-        vector<int> rows;
-        vector<int> vec;
-        GroupWitness witness;
-    };
-    vector<Candidate> candidates;
-    vector<WeightedGroup> weighted;
-    vector<int> retained_index(1 << k, -1);
-    for (int i = 0; i < (int)masks.size(); ++i) retained_index[masks[i]] = i;
-
-    // Enumerate images over ALL assignments. A useful group may also contain
-    // dominated rows; only its intersection with retained rows needs covering.
-    enumerate_substitution_groups(k, [&](const vector<int> &group_subst_masks) {
-        vector<int> coverage;
-        for (int row : group_subst_masks)
-            if (retained_index[row] >= 0) coverage.push_back(retained_index[row]);
-        if (coverage.empty()) return;
-        GroupResidual group_residual =
-            materialize_group_residual(*this, ids, group_subst_masks);
-        if (!group_residual.valid)
-        {
-            if (group_residual.cnf) destroy_cnf(group_residual.cnf);
-            return;
-        }
-        unique_ptr<CNF, void (*)(CNF *)> residual_guard(group_residual.cnf, destroy_cnf);
-        vector<pair<vector<int>, GroupWitness>> extra_choices;
-
-        if (group_subst_masks.size() >= 2 && MaxSATSettings.ALLOW_NAMED_ASSUMPTIONS)
-        {
-            for (const ImportedLemma &lemma :
-                 imported_lemma_candidates(analyze_formula(*group_residual.cnf)))
+    std::vector<TemplateCase> result{{true, 0, {}, root_formula(2, 2, false)}};
+    // After strict cases and (2,2) are excluded every variable has type
+    // (2,1) in some orientation. Expose one literal of the rare clause as y.
+    // The remaining occurrences of y can be in either x-clause or outside.
+    for (int positive : {1, 2})
+        for (int first : {-1, 0, 1})
+            for (int second : {-1, 0, 1})
             {
-                GroupWitness witness;
-                witness.rule = lemma.rule;
-                witness.claimed_vector = lemma.branch_vector;
-                extra_choices.push_back({
-                    reduction_or_branch_bound(lemma.branch_vector, q), move(witness)});
+                std::vector<int> placements{first, second};
+                int p = 1 + std::count(placements.begin(), placements.end(), 1);
+                int n = std::count(placements.begin(), placements.end(), -1);
+                if (p > positive || n > 3 - positive) continue;
+                Formula formula;
+                for (int role : placements)
+                    add_input(formula, role ? std::vector<int>{1, role * 2} : std::vector<int>{1});
+                add_input(formula, {-1, 2});
+                for (; p < positive; ++p) add_input(formula, {2});
+                for (; n < 3 - positive; ++n) add_input(formula, {-2});
+                result.push_back({false, positive, std::move(placements), std::move(formula)});
             }
-        }
+    return result;
+}
+std::optional<TailSplit> split_tail(const Formula &formula, std::size_t clause_index)
+{
+    const auto &tails = formula.clauses.at(clause_index).tails;
+    if (tails.size() != 1 || tails.front().nonempty) return std::nullopt;
+    auto id = tails.front().id;
+    TailSplit children{formula, formula};
+    // Update every reference to this tail, if the atom is shared.
+    for (auto &clause : children.first.clauses)
+        clause.tails.erase(std::remove_if(clause.tails.begin(), clause.tails.end(),
+            [id](const Tail &tail) { return tail.id == id; }), clause.tails.end());
+    for (auto &clause : children.second.clauses)
+        for (auto &tail : clause.tails)
+            if (tail.id == id) tail.nonempty = true;
+    return children;
+}
 
-        auto residual_proof = make_shared<ProofNode>(
-            analyze_residual(*group_residual.cnf, q));
-        GroupWitness search_witness;
-        search_witness.rule = "residual_search";
-        search_witness.claimed_vector = residual_proof->vec;
-        search_witness.residual_proof = move(residual_proof);
-        extra_choices.push_back({search_witness.claimed_vector, move(search_witness)});
+void refine_tail(const Formula &formula, std::size_t clause_index, int variable,
+                 const std::vector<ExposureDegree> &degrees,
+                 const std::function<void(const TailChoice &, Formula)> &visit)
+{
+    if (degrees.empty() || std::any_of(degrees.begin(), degrees.end(), [](const auto &degree) {
+            return degree.positive < 1 || degree.negative < 1 ||
+                   (degree.singleton && degree.negative != 1);
+        }))
+        throw std::invalid_argument("invalid exposure degrees; singleton requires negative degree 1");
+    const auto stats = occurrences(formula);
+    if (variable <= 0 || stats.count(variable))
+        throw std::invalid_argument("exposure needs a fresh variable");
+    const auto &selected = formula.clauses.at(clause_index);
+    if (selected.tails.size() != 1)
+        throw std::invalid_argument("exposure needs one clause-local tail");
 
-        int base = group_residual.base_decrease;
-        vector<int> best_vec;
-        GroupWitness best_witness;
-        long double best_weight = numeric_limits<long double>::infinity();
-        auto consider = [&](vector<int> vec, GroupWitness witness) {
-            for (int &value : vec) value += base;
-            if (vec.empty() || any_of(vec.begin(), vec.end(), [](int d) { return d <= 0; }))
-                return; // No admissible cover can use a nonprogressing leaf.
-            long double weight = branching_weight(vec, q);
-            if (weight < best_weight)
+    std::set<Id> tail_ids;
+    std::vector<std::size_t> candidates;
+    for (std::size_t i = 0; i < formula.clauses.size(); ++i)
+    {
+        const auto &tails = formula.clauses[i].tails;
+        if (tails.empty()) continue;
+        if (tails.size() != 1 || !tail_ids.insert(tails.front().id).second)
+            throw std::invalid_argument("exposure requires one unshared tail per clause");
+        if (i != clause_index) candidates.push_back(i);
+    }
+    if (!selected.tails.front().nonempty)
+    {
+        auto empty = formula;
+        empty.clauses[clause_index].tails.clear();
+        visit({}, std::move(empty));
+    }
+
+    // The chosen literal is +variable. Fill unused occurrences by adding
+    // distinct new input clauses, each with its own weight and opaque tail.
+    auto add_literal = [](Clause &clause, int literal) {
+        auto &literals = clause.literals;
+        literals.insert(std::lower_bound(literals.begin(), literals.end(), literal), literal);
+    };
+    Formula exposed = formula;
+    add_literal(exposed.clauses[clause_index], variable);
+    // The known nonemptiness is witnessed by the exposed literal; the
+    // remainder of that tail may be empty, here and in other placements.
+    exposed.clauses[clause_index].tails.front().nonempty = false;
+    for (const auto &degree : degrees)
+    {
+        TailChoice choice{degree.positive, degree.negative, std::vector<int>(formula.clauses.size(), 0)};
+        choice.placements[clause_index] = 1;
+        auto enumerate = [&](auto &&self, std::size_t k, int pos, int neg) -> void {
+            if (k == candidates.size())
             {
-                best_weight = weight;
-                best_vec = move(vec);
-                best_witness = move(witness);
+                auto child = exposed;
+                for (int i = 0; i < pos; ++i) add_input(child, {variable});
+                for (int i = 0; i < neg; ++i)
+                {
+                    add_input(child, {-variable});
+                    if (degree.singleton) child.clauses.back().tails.clear();
+                }
+                visit(choice, std::move(child));
+                return;
             }
+            self(self, k + 1, pos, neg);
+            auto &clause = exposed.clauses[candidates[k]];
+            int &role = choice.placements[candidates[k]];
+            const bool was_nonempty = clause.tails.front().nonempty;
+            clause.tails.front().nonempty = false;
+            if (pos)
+            {
+                role = 1;
+                add_literal(clause, variable);
+                self(self, k + 1, pos - 1, neg);
+                clause.literals.erase(std::lower_bound(clause.literals.begin(), clause.literals.end(), variable));
+            }
+            if (neg && !degree.singleton)
+            {
+                role = -1;
+                add_literal(clause, -variable);
+                self(self, k + 1, pos, neg - 1);
+                clause.literals.erase(std::lower_bound(clause.literals.begin(), clause.literals.end(), -variable));
+            }
+            role = 0;
+            clause.tails.front().nonempty = was_nonempty;
         };
-        GroupWitness basic;
-        basic.rule = "basic";
-        consider({0}, basic);
-        for (auto &choice : extra_choices) consider(move(choice.first), move(choice.second));
-        if (best_vec.empty()) return;
-        candidates.push_back({group_subst_masks, move(best_vec), move(best_witness)});
-        weighted.push_back({move(coverage), best_weight});
-    });
-
-    GroupCover cover = minimum_group_cover(masks.size(), weighted);
-    if (cover.groups.empty())
-    {
-        ProofNode call({0});
-        call.formula_snapshot = get_cert_snapshot();
-        return call;
+        enumerate(enumerate, 0, degree.positive - 1, degree.negative);
     }
-
-    ProofNode node;
-    node.type = construct_proof ? "enumeration" : "leaf";
-    node.formula_snapshot = this->get_cert_snapshot();
-    node.subsumptions = move(selected.subsumptions);
-    // Overlapping groups are recorded here and in each alternative.
-    for (int index : cover.groups)
-    {
-        const Candidate &candidate = candidates[index];
-        node.cover_groups.push_back(candidate.rows);
-        node.vec.insert(node.vec.end(), candidate.vec.begin(), candidate.vec.end());
-        if (!construct_proof) continue;
-        GroupResidual residual = materialize_group_residual(*this, ids, candidate.rows);
-        if (!residual.valid)
-        {
-            if (residual.cnf) destroy_cnf(residual.cnf);
-            throw logic_error("winning cover contains an invalid substitution group");
-        }
-        unique_ptr<CNF, void (*)(CNF *)> residual_guard(residual.cnf, destroy_cnf);
-        const GroupWitness &witness = candidate.witness;
-        ProofNode child;
-        if (witness.rule == "basic")
-        {
-            child = ProofNode({0});
-            child.formula_snapshot = residual.cnf->get_cert_snapshot();
-        }
-        else if (witness.rule == "residual_search")
-        {
-            if (!witness.residual_proof ||
-                witness.residual_proof->formula_snapshot != residual.cnf->get_cert_snapshot())
-                throw logic_error("residual search proof does not match the winning group");
-            child = *witness.residual_proof;
-        }
-        else
-        {
-            child.type = "leaf";
-            child.rule = witness.rule;
-            child.assumption_branch_vector = witness.claimed_vector;
-            child.vec = reduction_or_branch_bound(witness.claimed_vector, q);
-            child.tau = branching_factor(child.vec);
-            child.formula_snapshot = residual.cnf->get_cert_snapshot();
-        }
-        ProofAlternative alternative;
-        alternative.offset = count_set_bits(residual.common_satisfied_mask);
-        alternative.decrease = residual.base_decrease;
-        alternative.represented_masks = candidate.rows;
-        alternative.proof = make_shared<ProofNode>(move(child));
-        node.alternatives.push_back(move(alternative));
-    }
-    node.tau = branching_factor(node.vec);
-    return node;
 }
 
-long double branching_weight(const vector<int> &a, double q)
+void refine_balanced_tail(const Formula &formula, std::size_t clause_index, int variable,
+                          const std::function<void(const TailChoice &, Formula)> &visit)
 {
-    if (!std::isfinite(q) || q <= 1.0)
-        throw invalid_argument("branching target must be finite and greater than one");
-    if (a.empty()) return std::numeric_limits<long double>::infinity();
-    long double total = 0.0L;
-    for (int decrease : a)
-        total += powl((long double)q, -(long double)decrease);
-    return total;
+    refine_tail(formula, clause_index, variable, {{1, 2}, {2, 1}, {2, 2}}, visit);
 }
-
-vector<int> reduction_or_branch_bound(const vector<int> &branch_vector, double q)
-{
-    const vector<int> reduction = {1};
-    if (branching_weight(reduction, q) > branching_weight(branch_vector, q))
-        return reduction;
-    return branch_vector;
-}
-
-bool meets_branching_target(const vector<int> &a, double q)
-{
-    // A call has weight one but does not establish a progressing strategy.
-    return !a.empty() && all_of(a.begin(), a.end(), [](int d) { return d > 0; }) &&
-           branching_weight(a, q) <= 1.0L;
-}
-
-double f_value(double x, const vector<int> &a)
-{ // compute sum_i x^{-a_i} - 1
-    long double s = 0.0L;
-    for (int ai : a)
-    {
-        s += powl((long double)x, (long double)(-ai));
-    }
-    return (double)(s - 1.0L);
-}
-
-map<vector<int>, double> branching_factor_cache;
-
-double branching_factor(const vector<int> &a, double tol)
-{
-    if (a.empty() || (a.size() == 1 && a[0] == 0))
-    {
-        return 100.0;
-    }
-    vector<int> b = a;
-    sort(b.begin(), b.end());
-
-    if (branching_factor_cache.count(b) != 0)
-    {
-        return branching_factor_cache[b];
-    }
-
-    double low = 1.0 - 1e-14;
-    double high = 2.5;
-
-    auto f = [&](double x)
-    { return f_value(x, a); };
-
-    for (int iter = 0; iter < 80; ++iter)
-    {
-        double fv = f(high);
-        if (fv < 0.0)
-            break;
-        high *= 1.5;
-        if (high > 1e8)
-        {
-            string v_str = "( ";
-            for (int n : a)
-            {
-                v_str += (to_string(n) + " ");
-            }
-            v_str += ")";
-            throw runtime_error("Cannot bracket root: high grew too large. Branch: " +
-                                v_str);
-        }
-    }
-
-    double fl = f(low);
-    double fh = f(high);
-    if (!(fl > 0.0 && fh < 0.0))
-    {
-        // numerical safeguard: if fl already <= 0 (rare), move low slightly toward
-        // 1
-        if (fl <= 0.0)
-            low = 1.0 + 1e-16, fl = f(low);
-        if (!(fl > 0.0 && fh < 0.0))
-        {
-            // as ultimate fallback, try expanding high more
-            for (int iter = 0; iter < 200 && fh >= 0.0; ++iter)
-            {
-                high *= 1.5;
-                fh = f(high);
-                if (high > 1e12)
-                    break;
-            }
-            if (!(fl > 0.0 && fh < 0.0))
-            {
-                string v_str = "( ";
-                for (int n : a)
-                {
-                    v_str += (to_string(n) + " ");
-                }
-                v_str += ")";
-                throw runtime_error("Failed to bracket root (fl, fh) = (" +
-                                    to_string(fl) + ", " + to_string(fh) + ") " +
-                                    v_str);
-            }
-        }
-    }
-
-    for (int iter = 0; iter < 2000; ++iter)
-    {
-        double mid = 0.5 * (low + high);
-        double fm = f(mid);
-        if (fm > 0.0)
-            low = mid;
-        else
-            high = mid;
-        if (fabs(high - low) < tol * max(1.0, mid))
-            break;
-    }
-
-    branching_factor_cache[b] = 0.5 * (low + high);
-
-    return 0.5 * (low + high);
-}
-
-void print_clause(Clause &c)
-{
-    int n = c.lits.size();
-
-    if (n == 0)
-    {
-        cout << "( )";
-        return;
-    }
-
-    cout << "( ";
-
-    int i = 0;
-    for (auto &lit : c.lits)
-    {
-        if (lit->inv)
-        {
-            cout << "¬";
-        }
-        cout << ID2VAR[lit->id];
-
-        if (i != n - 1)
-            cout << " ∨ ";
-
-        i++;
-    }
-
-    cout << " )";
-}
-
-void print_cnf(CNF &cnf)
-{
-    for (Clause *c : cnf.clauses)
-    {
-        print_clause(*c);
-    }
-    cout << endl;
-}
-
-static unordered_map<string, long long> used_node_storage;
-unordered_map<string, long long> *used_nodes = &used_node_storage;
-
-void preprocess()
-{
-    used_nodes->clear();
-    ID2VAR[0] = "?";
-    VAR2ID["?"] = 0;
-    ID2VAR[1] = "?+";
-    VAR2ID["?+"] = 1;
-
-    MaxSATSettings.ALLOW_NAMED_ASSUMPTIONS = true;
-
-    POSSIBLE_LITERALS = {{3, 1, SINGLETON},
-                         {2, 2, ANY},       {3, 2, ANY},
-                         {2, 3, ANY},
-                         {4, 1, SINGLETON}, {2, 1, ANY},
-                         {2, 1, SINGLETON}};
-
-}
-
-string join(vector<string> a, string del)
-{
-    string ans;
-    for (int i = 0; i < (int)a.size(); ++i)
-    {
-        ans += a[i];
-        if (i < (int)a.size() - 1)
-            ans += del;
-    }
-    return ans;
-}
-
-string cnf_to_max_string(CNF *cnf)
-{
-    // Only ordinary Boolean variables may be renamed.  IDs 0 and 1 are the
-    // typed boundary symbols ? and ?+ and must remain fixed.
-    vector<int> variables;
-    for (Clause *clause : cnf->clauses)
-        for (Literal *literal : clause->lits)
-            if (literal->id >= 2)
-                variables.push_back(literal->id);
-    sort(variables.begin(), variables.end());
-    variables.erase(unique(variables.begin(), variables.end()), variables.end());
-
-    vector<int> perm(variables.size());
-    for (int i = 0; i < (int)perm.size(); ++i)
-        perm[i] = i + 2;
-
-    string max_str;
-
-    vector<string> clauses_str;
-
-    do
-    {
-        clauses_str.clear();
-        for (auto clause : cnf->clauses)
-        {
-            vector<string> lits_str;
-            for (auto lit : clause->lits)
-            {
-                int mapped_id = lit->id;
-                if (lit->id >= 2)
-                {
-                    auto position = lower_bound(variables.begin(), variables.end(),
-                                                lit->id);
-                    mapped_id = perm[position - variables.begin()];
-                }
-                lits_str.push_back((lit->inv ? "~" : "=") +
-                                   to_string(mapped_id));
-            }
-            sort(lits_str.begin(), lits_str.end());
-            string clause_str = "(" + join(lits_str, "∨") + ")";
-            clauses_str.push_back(clause_str);
-        }
-        sort(clauses_str.begin(), clauses_str.end());
-        string now_str = join(clauses_str, "∧");
-
-        if (now_str > max_str)
-        {
-            max_str = now_str;
-        }
-
-    } while (next_permutation(perm.begin(), perm.end()));
-
-    return max_str;
-}
-
-vector<CNF *> add_new_var_universal(CNF *cnf, string v_name, int i, int j,
-                                    LitType type, int pos,
-                                    bool only_pos, bool silent,
-                                    vector<long long> &out_children_ids)
-{
-    validate_degree(i, j, type);
-    if (!silent && out.is_open() && !cnf->clauses.empty())
-        throw invalid_argument("add declares the root family only; use addpos");
-    if (cnf->clauses.size() > MAX_MASK_BITS)
-        throw invalid_argument("exposure supports at most 30 parent clauses");
-    // a + b = s
-    // В 0 <= a <= i клозах литерал встречается с x
-    // В 0 <= b <= j клозах он встречается с ~x
-    // Остальное в новых клозах
-
-    vector<CNF *> ans;
-
-    Literal named(v_name);
-    if (analyze_formula(*cnf).count(named.id))
-        throw invalid_argument("exposure variable already occurs in parent");
-    Literal *new_lit = intern_literal(named.id, false);
-    Literal *new_lit_neg = intern_literal(named.id, true);
-
-    int cnf_size = cnf->clauses.size();
-
-    vector<bool> m(cnf_size);
-
-    for (int s = 0; s <= min(cnf_size, i + j); ++s)
-    {
-        fill(m.begin() + s, m.end(), false);
-        fill(m.begin(), m.begin() + s, true);
-
-        vector<bool> xm(s);
-
-        do
-        {
-            for (int a = max(0, s - j); a <= min(i, s); ++a)
-            {
-                if (type == SINGLETON && s != a)
-                    continue;
-
-                fill(xm.begin() + a, xm.end(), false);
-                fill(xm.begin(), xm.begin() + a, true);
-
-                do
-                {
-                    int xm_ind = 0;
-
-                    unique_ptr<CNF, decltype(&destroy_cnf)> owner(new CNF(*cnf), destroy_cnf);
-                    CNF *now_cnf = owner.get();
-
-                    bool var_skip = false;
-
-                    for (int k = 0; k < cnf_size; ++k)
-                    {
-
-                        if (only_pos && pos == k)
-                        {
-                            if (m[k] && xm[xm_ind])
-                            {
-                            }
-                            else
-                            {
-                                var_skip = true;
-                                break;
-                            }
-                        }
-
-                        if (m[k])
-                        {
-                            if (now_cnf->clauses[k]->lits.find(&UNKNOWN_LITERAL) !=
-                                    now_cnf->clauses[k]->lits.end() ||
-                                now_cnf->clauses[k]->lits.find(&UNKNOWN_NOT_EMPTY_LITERAL) !=
-                                    now_cnf->clauses[k]->lits.end())
-                            {
-
-                                if (now_cnf->clauses[k]->lits.find(
-                                        &UNKNOWN_NOT_EMPTY_LITERAL) !=
-                                    now_cnf->clauses[k]->lits.end())
-                                {
-                                    now_cnf->clauses[k]->lits.erase(&UNKNOWN_NOT_EMPTY_LITERAL);
-                                    now_cnf->clauses[k]->lits.insert(&UNKNOWN_LITERAL);
-                                    for (auto &[tail_id, nonempty] :
-                                         now_cnf->clauses[k]->tail_atoms)
-                                        nonempty = false;
-                                }
-
-                                if (xm[xm_ind++])
-                                {
-                                    now_cnf->clauses[k]->lits.insert(new_lit);
-                                }
-                                else
-                                {
-                                    now_cnf->clauses[k]->lits.insert(new_lit_neg);
-                                }
-                            }
-                            else
-                            {
-                                var_skip = true;
-                                break;
-                            }
-                        }
-                    }
-
-                    if (var_skip)
-                    {
-                        continue;
-                    }
-
-                    for (int k = 0; k < (i - a); ++k) // Добиваем остатки в новых клозах
-                    {
-                        vector<Literal *> new_clause_list = {new_lit, &UNKNOWN_LITERAL};
-
-                        Clause *new_clause_x = new Clause(new_clause_list);
-                        now_cnf->clauses.push_back(new_clause_x);
-                    }
-
-                    for (int k = 0; k < (j - (s - a)); ++k)
-                    {
-                        if (type == SINGLETON)
-                        {
-                            vector<Literal *> single_literal = {new_lit_neg};
-                            Clause *new_clause_nx = new Clause(single_literal);
-                            now_cnf->clauses.push_back(new_clause_nx);
-                        }
-                        else
-                        {
-                            vector<Literal *> new_clause_list = {new_lit_neg,
-                                                                 &UNKNOWN_LITERAL};
-                            Clause *new_clause_x = new Clause(new_clause_list);
-                            now_cnf->clauses.push_back(new_clause_x);
-                        }
-                    }
-
-                    string now_cnf_str = cnf_to_max_string(now_cnf);
-
-                    if (used_nodes->find(now_cnf_str) == used_nodes->end())
-                    {
-                        ans.push_back(owner.release());
-                        (*used_nodes)[now_cnf_str] = now_cnf->node_id;
-                        out_children_ids.push_back(now_cnf->node_id); // Сохраняем ID нового графа
-                    }
-                    else
-                    {
-                        // Граф изоморфен! Линкуем родителя со старым узлом, чтобы не рвать топологию
-                        out_children_ids.push_back((*used_nodes)[now_cnf_str]);
-                        // owner frees the duplicate and all of its clauses.
-                    }
-
-                    // ans.push_back(now_cnf);
-
-                } while (prev_permutation(xm.begin(), xm.end()));
-            }
-
-        } while (prev_permutation(m.begin(), m.end()));
-    }
-
-    if (!silent)
-    {
-        vector<long long> unique_children_ids;
-        unordered_set<long long> seen;
-        for (long long id : out_children_ids) {
-            if (seen.insert(id).second) {
-                unique_children_ids.push_back(id);
-            }
-        }
-        global_logger.log_add_variable(cnf->node_id, cnf->get_cert_snapshot(), VAR2ID[v_name], i, j, type, unique_children_ids);
-    }
-
-    return ans;
-}
-
-vector<CNF *> add_new_var(CNF *cnf, string v_name, int i, int j, LitType type)
-{
-    vector<long long> dummy_ids;
-    return add_new_var_universal(cnf, v_name, i, j, type, -1, false, false, dummy_ids);
-}
-
-vector<CNF *>
-add_new_var_in_place(CNF *cnf, string v_name,
-                     const std::function<int(CNF *)> &need_index_func,
-                     vector<LiteralDegType> variants)
-{
-    int pos = need_index_func(cnf);
-
-    // This formula has no wildcard clause satisfying the positional query.
-    // Keep it in the frontier unchanged instead of silently exposing the new
-    // variable in clause zero (which does not satisfy the query).
-    if (pos < 0)
-        return {cnf};
-
-    if (pos >= (int)cnf->clauses.size())
-        throw invalid_argument("exposure clause out of range");
-    Clause *selected = cnf->clauses[pos];
-    bool active = any_of(selected->lits.begin(), selected->lits.end(),
-                         [](Literal *lit) { return !is_any_unknown_literal(lit); });
-    if (!active || selected->tail_atoms.size() != 1 ||
-        (!selected->lits.count(&UNKNOWN_LITERAL) &&
-         !selected->lits.count(&UNKNOWN_NOT_EMPTY_LITERAL)))
-        throw invalid_argument("exposure requires an active literal and one tail");
-    if (variants.empty())
-        throw invalid_argument("exposure requires a nonempty degree specification");
-    for (auto degree : variants) validate_degree(degree.i, degree.j, degree.type);
-
-    vector<CNF *> ans;
-
-    vector<long long> all_children_ids;
-    
-    for (LiteralDegType l : variants) {
-        auto new_vars = add_new_var_universal(cnf, v_name, l.i, l.j, l.type, pos, true, true, all_children_ids);
-        ans.insert(ans.end(), new_vars.begin(), new_vars.end());
-    }
-
-    if (selected->lits.count(&UNKNOWN_LITERAL))
-    {
-        CNF *cnf_empty_space = new CNF(*cnf);
-        cnf_empty_space->clauses[pos]->lits.erase(&UNKNOWN_LITERAL);
-        cnf_empty_space->clauses[pos]->tail_atoms.clear();
-        ans.push_back(cnf_empty_space);
-        all_children_ids.push_back(cnf_empty_space->node_id);
-    }
-
-    vector<long long> unique_children_ids;
-    unordered_set<long long> seen;
-    for (long long id : all_children_ids) {
-        if (seen.insert(id).second) {
-            unique_children_ids.push_back(id);
-        }
-    }
-
-    global_logger.log_addpos(cnf->node_id, cnf->get_cert_snapshot(), VAR2ID[v_name], pos, variants, unique_children_ids);
-
-    return ans;
-}
-
-// Функция возвращает пару {CNF_с_пустотой, CNF_с_непустотой(?+)}
-DivideResult empty_divide(CNF *cnf, double q)
-{
-    DivideResult best_split;
-    long double min_worst_weight = std::numeric_limits<long double>::infinity();
-
-    vector<int> ids;
-    for (auto p : ID2VAR)
-    {
-        if (p.first != UNKNOWN_LITERAL.id && p.first != UNKNOWN_NOT_EMPTY_LITERAL.id)
-        {
-            ids.push_back(p.first);
-        }
-    }
-
-    auto child_weight = [&](CNF *candidate)
-    {
-        return branching_weight(candidate->branch_group(ids, false, q).vec, q);
-    };
-
-    for (int i = 0; i < (int)cnf->clauses.size(); ++i)
-    {
-        Clause *c = cnf->clauses[i];
-
-        // Ищем клозу, в которой есть обычный '?'
-        if (c->lits.find(&UNKNOWN_LITERAL) != c->lits.end())
-        {
-            // 1. Создаем ветку, где '?' означает пустоту (удаляем '?')
-            CNF *cnf_empty = new CNF(*cnf);
-            cnf_empty->clauses[i]->lits.erase(&UNKNOWN_LITERAL);
-            cnf_empty->clauses[i]->tail_atoms.clear();
-
-            // 2. Создаем ветку, где '?' означает минимум 1 литерал (заменяем на '?+')
-            CNF *cnf_not_empty = new CNF(*cnf);
-            cnf_not_empty->clauses[i]->lits.erase(&UNKNOWN_LITERAL);
-            cnf_not_empty->clauses[i]->lits.insert(&UNKNOWN_NOT_EMPTY_LITERAL);
-            for (auto &[tail_id, nonempty] :
-                 cnf_not_empty->clauses[i]->tail_atoms)
-                nonempty = true;
-
-            // Худший случай при данном разбиении
-            long double worst_weight = max(child_weight(cnf_empty),
-                                           child_weight(cnf_not_empty));
-
-            if (worst_weight < min_worst_weight)
-            {
-                min_worst_weight = worst_weight;
-
-                // Очищаем предыдущий лучший вариант
-                if (best_split.cnf_empty)
-                    destroy_cnf(best_split.cnf_empty);
-                if (best_split.cnf_not_empty)
-                    destroy_cnf(best_split.cnf_not_empty);
-
-                best_split.clause_idx = i;
-                best_split.cnf_empty = cnf_empty;
-                best_split.cnf_not_empty = cnf_not_empty;
-
-            }
-            else
-            {
-                // Если вариант не лучше, сразу удаляем созданные копии
-                destroy_cnf(cnf_empty);
-                destroy_cnf(cnf_not_empty);
-            }
-        }
-    }
-
-    if (best_split.cnf_empty && best_split.cnf_not_empty)
-    {
-        global_logger.log_divide(cnf->node_id, cnf->get_cert_snapshot(),
-                                 best_split.clause_idx,
-                                 best_split.cnf_empty->node_id,
-                                 best_split.cnf_not_empty->node_id);
-    }
-
-    return best_split;
-}
+} // namespace weighted

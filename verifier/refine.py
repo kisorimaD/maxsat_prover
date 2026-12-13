@@ -1,132 +1,62 @@
-from itertools import product
+"""Independent coverage derivation for inspections in the (2,2) family."""
 
-from .formula import is_tail, replace_tail, sort_formula, tail_ids, variables
+from dataclasses import replace
+from itertools import combinations
 
-
-def validate_degree(positive, negative, singleton):
-    if (type(positive) is not int or type(negative) is not int or
-            positive < 1 or negative < 1 or positive + negative > 30 or
-            type(singleton) is not bool):
-        raise ValueError("invalid exposure degrees")
-    if singleton and negative != 1:
-        raise ValueError("singleton requires negative degree 1")
+from .formula import Clause, Formula, is_id, require_fields
 
 
-def parse_degrees(value):
-    if not isinstance(value, list):
-        raise ValueError("degree classes must be a list")
-    degrees = set()
-    for degree in value:
-        if not isinstance(degree, list) or len(degree) != 3:
-            raise ValueError("degree class must be a list of three values")
-        validate_degree(*degree)
-        degrees.add(tuple(degree))
-    if len(degrees) != len(value):
-        raise ValueError("duplicate degree class")
-    return degrees
-
-
-def validate_exposure_formula(formula, variable):
-    if type(variable) is not int or variable < 2 or variable in variables(formula):
-        raise ValueError("exposure requires a fresh ordinary variable")
-
+def expected_children(formula, clause_id):
+    clauses = formula.clauses
+    if not is_id(clause_id):
+        raise ValueError("invalid inspection clause ID")
+    eligible = [i for i, c in enumerate(clauses) if c.tails]
     seen = set()
-    for clause in formula:
-        tails = [lit for lit in clause if is_tail(lit)]
-        if len(tails) > 1 or any(lit[1] in seen for lit in tails):
-            raise ValueError("exposure requires clause-local single tails")
-        seen.update(lit[1] for lit in tails)
+    for i in eligible:
+        tails = clauses[i].tails
+        if len(tails) != 1 or tails[0][1] != "any" or tails[0][0] in seen:
+            raise ValueError("inspection requires clause-local arbitrary tails")
+        seen.add(tails[0][0])
+    selected = next((i for i in eligible if clauses[i].id == clause_id), None)
+    if selected is None:
+        raise ValueError("inspection clause has no opaque tail")
+
+    # An empty tail removes no clause, and no new occurrence is introduced.
+    empty = list(clauses)
+    empty[selected] = replace(clauses[selected], tails=())
+    yield ("empty",), Formula(formula.next_id, tuple(empty))
+
+    # Otherwise pick a literal from the nonempty tail and call it +variable.
+    # The strict dispatcher cases are absent, so these are the only oriented
+    # input degrees for any neighbour. Inspection is before any transformation.
+    eligible.remove(selected)
+    variable = 1 + max(abs(lit) for c in clauses for lit in c.literals)
+    for pos_degree, neg_degree in ((1, 2), (2, 1), (2, 2)):
+        for npos in range(pos_degree):
+            for pos in combinations(eligible, npos):
+                available = [i for i in eligible if i not in pos]
+                for nneg in range(neg_degree + 1):
+                    for neg in combinations(available, nneg):
+                        roles = tuple(1 if i == selected or i in pos else -1 if i in neg else 0
+                                      for i in range(len(clauses)))
+                        current = [replace(c, literals=tuple(sorted(c.literals + (role * variable,))))
+                                   if role else c for c, role in zip(clauses, roles)]
+                        new_id = formula.next_id
+                        # Allocate a fresh clause instance, tail and weight per missing occurrence.
+                        fresh_literals = ([variable] * (pos_degree - 1 - npos) +
+                                          [-variable] * (neg_degree - nneg))
+                        for literal in fresh_literals:
+                            current.append(Clause(new_id, (literal,), ((new_id, "any"),), ("input", new_id)))
+                            new_id += 1
+                        yield (pos_degree, neg_degree, roles), Formula(new_id, tuple(current))
 
 
-def _build_formula(formula, roles, variable, positive, negative, singleton):
-    result = []
-    placed_positive = placed_negative = 0
-
-    for clause, role in zip(formula, roles):
-        new_clause = list(clause)
-        if role in (1, -1):
-            for index, literal in enumerate(new_clause):
-                if is_tail(literal) and literal[2] == "nonempty":
-                    new_clause[index] = ("tail", literal[1], "any")
-            new_clause.append(variable if role == 1 else -variable)
-            placed_positive += role == 1
-            placed_negative += role == -1
-        result.append(new_clause)
-
-    next_tail = max(tail_ids(formula), default=-1) + 1
-    for _ in range(positive - placed_positive):
-        result.append([("tail", next_tail, "any"), variable])
-        next_tail += 1
-
-    for _ in range(negative - placed_negative):
-        tail = [-variable]
-        if not singleton:
-            tail.append(("tail", next_tail, "any"))
-            next_tail += 1
-        result.append(tail)
-
-    return sort_formula(result)
-
-
-def generate_exposure(formula, variable, positive, negative, singleton,
-                      required_clause):
-    wildcard_indices = [index for index, clause in enumerate(formula)
-                        if any(is_tail(literal) for literal in clause)]
-    generated = set()
-
-    for choices in product((1, -1, 0), repeat=len(wildcard_indices)):
-        roles = [0] * len(formula)
-        for index, role in zip(wildcard_indices, choices):
-            roles[index] = role
-        if roles[required_clause] != 1:
-            continue
-
-        placed_positive = roles.count(1)
-        placed_negative = roles.count(-1)
-        if placed_positive > positive or placed_negative > negative:
-            continue
-        if singleton and placed_negative:
-            continue
-
-        generated.add(_build_formula(formula, roles, variable,
-                                     positive, negative, singleton))
-
-    return generated
-
-
-def expected_children(node, formula, possible_degrees):
-    rule = node["rule"]
-    if rule == "tail_empty_or_nonempty":
-        clause = node["clause"]
-        return {replace_tail(formula, clause, None),
-                replace_tail(formula, clause, "nonempty")}
-
-    if rule == "expose_variable":
-        raise ValueError("unconditional exposure is only a root family declaration")
-
-    if rule == "expose_at_clause":
-        index = node["clause"]
-        if type(index) is not int or not 0 <= index < len(formula):
-            raise ValueError("exposure clause out of range")
-        selected = formula[index]
-        tails = [lit for lit in selected if is_tail(lit)]
-        if len(tails) != 1 or not any(type(lit) is int for lit in selected):
-            raise ValueError("exposure requires one tail and an active literal")
-
-        result = ({replace_tail(formula, index, None)}
-                  if tails[0][2] == "any" else set())
-        variable = node["variable"]
-        validate_exposure_formula(formula, variable)
-
-        degrees = parse_degrees(node["degrees"])
-        if not degrees:
-            raise ValueError("exposure needs a nonempty degree specification")
-        if degrees != possible_degrees:
-            raise ValueError("exposure degrees differ from possible_degrees")
-        for positive, negative, singleton in degrees:
-            result.update(generate_exposure(formula, variable,
-                                            positive, negative, singleton,
-                                            index))
-        return result
-
-    raise ValueError(f"unknown refine rule {rule!r}")
+def choice_key(choice):
+    if choice == "empty":
+        return ("empty",)
+    require_fields(choice, {"degrees", "placements"}, "inspection choice")
+    degrees, roles = choice["degrees"], choice["placements"]
+    if (not isinstance(degrees, list) or len(degrees) != 2 or not all(is_id(d) for d in degrees) or
+            not isinstance(roles, list) or not all(type(role) is int and -1 <= role <= 1 for role in roles)):
+        raise ValueError("invalid inspection placement or degrees")
+    return (*degrees, tuple(roles))

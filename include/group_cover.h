@@ -1,7 +1,8 @@
 #pragma once
 
+#include "residual_search.h"
+
 #include <functional>
-#include <limits>
 #include <vector>
 
 // Images of substitutions by constants and signed representative variables.
@@ -12,14 +13,27 @@ void enumerate_substitution_groups(
 
 struct WeightedGroup {
     std::vector<int> coverage; // indices in the undominated assignment universe
-    long double weight;
+    weighted::Cost weight;    // branching cost, not a clause weight
 };
 
 struct GroupCover {
-    long double weight = std::numeric_limits<long double>::infinity();
+    weighted::Cost weight;
     std::vector<int> groups; // indices in the input candidate list
 };
 
 // Exact weighted set cover. Groups may overlap.
-GroupCover minimum_group_cover(int assignment_count,
-                              const std::vector<WeightedGroup> &candidates);
+std::optional<GroupCover> minimum_group_cover(int assignment_count,
+                                              const std::vector<WeightedGroup> &candidates);
+
+// One candidate is one action across all scenarios. Use distinct row IDs
+// for (scenario, assignment) pairs when coverage depends on the scenario.
+struct ScenarioGroup {
+    std::vector<int> coverage;
+    std::vector<weighted::Rational> costs;
+};
+struct ScenarioCover {
+    std::vector<weighted::Rational> costs;
+    std::vector<int> groups;
+};
+std::vector<ScenarioCover> pareto_group_covers(int rows, std::size_t scenarios,
+                                               const std::vector<ScenarioGroup> &actions);

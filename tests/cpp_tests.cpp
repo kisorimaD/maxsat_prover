@@ -2,517 +2,213 @@
 #include "group_cover.h"
 #include "residual_search.h"
 
-#include <algorithm>
 #include <cassert>
-#include <cmath>
 #include <iostream>
+#include <set>
 #include <random>
-#include <stdexcept>
 
 using namespace std;
 
 namespace {
-void test_safety()
+void test_weighted_cnf()
 {
-    Literal safety_x("safety_x");
-    auto rejected = [](auto action) {
-        bool caught = false;
-        try { action(); } catch (const invalid_argument &) { caught = true; }
-        assert(caught);
-    };
-    unique_ptr<CNF, decltype(&destroy_cnf)> formula(new CNF(), destroy_cnf);
-    for (int i = 0; i < MAX_MASK_BITS; ++i)
-        formula->clauses.push_back(new Clause(vector<Literal*>{intern_literal(2, false)}));
-    assert(!formula->branch({2}).alternatives.empty());
-    formula->clauses.push_back(new Clause(vector<Literal*>{intern_literal(2, false)}));
-    rejected([&] { formula->branch({2}); });
-    rejected([&] { formula->branch_group({2}); });
-    assert(!materialize_group_residual(*formula, {2}, {0}).valid);
-    delete formula->clauses.back();
-    formula->clauses.pop_back();
-    rejected([&] { formula->branch({2, 2}); });
-    vector<int> ids;
-    for (int i = 0; i <= MAX_MASK_BITS; ++i) ids.push_back(i + 2);
-    rejected([&] { formula->branch(ids); });
-    string diag;
-    assert(!check_group_validity({0, 0}, 1, diag));
-    assert(!check_group_validity({-1, 0}, 1, diag));
-    assert(!check_group_validity({0, 2}, 1, diag));
-    assert(!check_group_validity({0}, 31, diag));
-    vector<int> oversized_group(32);
-    for (int i = 0; i < 32; ++i) oversized_group[i] = i;
-    assert(!check_group_validity(oversized_group, 5, diag));
-    rejected([] { validate_degree(1, 3, SINGLETON); });
-    rejected([] { validate_degree(1, 4, SINGLETON); });
-    validate_degree(3, 1, SINGLETON);
+    using weighted::Weight;
+    const weighted::cpp_int huge = weighted::cpp_int(1) << 600;
+    using WFormula = weighted::Formula;
+    WFormula raw{{{1, {1, 1, 2, 3, 4}, {}, Weight::number(huge)},
+                  {2, {1, 2, 3, 4}, {}, Weight::number(huge + 1)},
+                  {3, {-2, 2}, {}, Weight::number(huge + 2)},
+                  {4, {}, {}, Weight::number(huge + 3)},
+                  {5, {-1}, {{5, false}}, Weight::number(huge + 4)},
+                  {6, {6}, {}, Weight::number(0)}}, 7};
+    const auto normalized = weighted::normalize(raw);
+    assert(normalized.decrease == 3 && normalized.offset.evaluate({}) == huge + 2);
+    const auto &formula = normalized.residual;
+    assert(formula.clauses.size() == 3 && formula.next_id == 7);
+    assert(formula.clauses[0].literals == vector<int>({1, 2, 3, 4}));
+    assert(formula.clauses[0].id == 1 && formula.clauses[1].id == 2);
+    // Row 0 satisfies one instance, row 1 satisfies two different instances.
+    // Neither row dominates the other, regardless of score or clause count.
+    assert(weighted::undominated_rows(formula, {1}) == vector<int>({0, 1}));
+    const auto assigned = weighted::assign(formula, {1});
+    assert(assigned.decrease == 2 && assigned.offset.evaluate({}) == 2 * huge + 1);
+    assert(assigned.residual.clauses.front().id == 5);
+    assert(assigned.residual.clauses.front().literals.empty());
+    assert(assigned.residual.clauses.front().tails.front().id == 5);
+    assert(assigned.residual.clauses.front().weight.evaluate({}) == huge + 4);
 
-    unique_ptr<CNF, decltype(&destroy_cnf)> tied_assignments(
-        new CNF(), destroy_cnf);
-    for (int i = 0; i < 3; ++i)
+    WFormula pair{{{7, {1}, {{1, false}}, Weight::input(7)},
+                   {8, {-1}, {{2, false}}, Weight::input(8)}}, 9};
+    auto resolved = weighted::resolve11(pair, 1, pair.clauses[0], pair.clauses[1]);
+    assert(resolved.decrease == 1 && resolved.residual.next_id == 10);
+    const auto &resolvent = resolved.residual.clauses.front();
+    assert(resolvent.id == 9 && resolvent.literals.empty() && resolvent.tails.size() == 2);
+    for (const auto &inputs : vector<map<weighted::Id, weighted::cpp_int>>{
+             {{7, huge + 3}, {8, huge}}, {{7, huge}, {8, huge + 3}}})
     {
-        tied_assignments->clauses.push_back(
-            new Clause(vector<Literal*>{intern_literal(2, false)}));
-        tied_assignments->clauses.push_back(
-            new Clause(vector<Literal*>{intern_literal(2, true)}));
+        assert(resolved.offset.evaluate(inputs) == huge + 3);
+        assert(resolvent.weight.evaluate(inputs) == huge);
     }
-    ProofNode tied_branch = tied_assignments->branch({2});
-    assert(!tied_branch.alternatives.empty());
-    assert(tied_branch.vec == vector<int>({6}));
 
-    unique_ptr<CNF, decltype(&destroy_cnf)> parent(new CNF(), destroy_cnf);
-    parent->clauses.push_back(new Clause(vector<Literal*>{intern_literal(2, false),
-                                                         &UNKNOWN_NOT_EMPTY_LITERAL}));
-    auto children = add_new_var_in_place(parent.get(), "safety_y", [](CNF*) { return 0; },
-                                         {{3, 1, SINGLETON}});
-    assert(!children.empty());
-    for (CNF *child : children)
-    {
-        assert(analyze_formula(*child).count(VAR2ID.at("safety_y")));
-        assert(child->get_cert_snapshot() != parent->get_cert_snapshot());
-        destroy_cnf(child);
-    }
-    cout << "Mask bounds and exposure safety tests passed\n";
+    WFormula signed_pair{{{1, {1, 2}, {}, Weight::number(huge)},
+                          {2, {-2}, {{2, false}}, Weight::number(huge + 1)}}, 3};
+    auto signed_group = weighted::materialize_group_residual(signed_pair, {1, 2}, {1, 2});
+    assert(signed_group.decrease == 1 && signed_group.offset.evaluate({}) == huge);
+    const auto &kept = signed_group.residual.clauses.front();
+    assert(kept.id == 2 && kept.literals == vector<int>({1}) && kept.tails.front().id == 2);
+    assert(kept.weight.evaluate({}) == huge + 1);
+
+    auto sqrt2 = weighted::CostTable(weighted::parse_target("sqrt2"), 4);
+    assert(sqrt2.accepts({2, 2}) && sqrt2.accepts({1, 4}));
+    assert(!sqrt2.accepts({2, 1}) && !sqrt2.accepts({0}));
+    auto below = weighted::parse_target("14142135623730950488/10000000000000000000");
+    auto above = weighted::parse_target("14142135623730950489/10000000000000000000");
+    assert(!weighted::CostTable(below, 4).accepts({2, 2}));
+    assert(weighted::CostTable(above, 4).accepts({2, 2}));
 }
 
-
-// Вспомогательная функция для сборки временного CNF из слепка
-CNF* create_dummy_cnf(const std::vector<std::vector<int>>& snap) {
-    CNF* cnf = new CNF();
-    for(const auto& cl : snap) {
-        std::vector<Literal*> lits;
-        for(int v : cl) {
-            if(v == 0) lits.push_back(&UNKNOWN_LITERAL);
-            else if(v == 1) lits.push_back(&UNKNOWN_NOT_EMPTY_LITERAL);
-            else lits.push_back(new Literal(abs(v), v < 0)); 
-        }
-        cnf->clauses.push_back(new Clause(lits));
-    }
-    return cnf;
-}
-
-// Очистка фиктивного CNF
-void delete_dummy_cnf(CNF* cnf) {
-    for(Clause* c : cnf->clauses) {
-        for(Literal* l : c->lits) {
-            if(l != &UNKNOWN_LITERAL && l != &UNKNOWN_NOT_EMPTY_LITERAL) delete l;
-        }
-        delete c;
-    }
-    delete cnf;
+void test_expose_nonempty_tail()
+{
+    auto parent = weighted::root_formula(3, 1, false);
+    auto rare = weighted::split_tail(parent, 3);
+    assert(rare && rare->first.clauses[3].tails.empty());
+    const auto both = weighted::split_tail(rare->second, 2)->second;
+    int count = 0;
+    weighted::refine_tail(both, 3, 2, {{3, 1}}, [&](const auto &choice, const auto &child) {
+        ++count;
+        assert(choice.positive == 3 && choice.negative == 1);  // no empty child for T4+
+        assert(child.clauses[3].id == 4 && child.clauses[3].weight.parameter == 4);
+        assert(child.clauses[3].tails.front().id == 4 && !child.clauses[3].tails.front().nonempty);
+        assert(child.clauses[2].tails.front().nonempty == (choice.placements[2] == 0));
+    });
+    assert(count > 1);
 }
 
 void test_group_cover()
 {
-    // Compare direct image generation to the old independent validity test
-    // for every subset of the full assignment universe, up to four variables.
     const int expected[] = {1, 3, 11, 49, 257};
-    for (int k = 0; k <= 4; ++k)
+    for (int k = 0; k <= weighted::MAX_GROUP_VARIABLES; ++k)
     {
-        set<vector<int>> generated;
-        int visits = 0;
+        set<vector<int>> images;
+        vector<int> ids;
+        for (int id = 1; id <= k; ++id) ids.push_back(id);
         enumerate_substitution_groups(k, [&](const vector<int> &rows) {
-            ++visits;
-            assert(generated.insert(rows).second);
+            assert(images.insert(rows).second);
+            if (k) weighted::materialize_group_residual({}, ids, rows);
         });
-        assert(visits == expected[k]);
-        if (k == 0) continue;
-        set<vector<int>> valid;
-        for (int subset = 1; subset < (1 << (1 << k)); ++subset)
-        {
-            vector<int> rows;
-            for (int row = 0; row < (1 << k); ++row)
-                if (subset & (1 << row)) rows.push_back(row);
-            string diag;
-            if (check_group_validity(rows, k, diag)) valid.insert(rows);
-        }
-        assert(generated == valid);
+        assert(images.size() == static_cast<size_t>(expected[k]));
     }
+    vector<WeightedGroup> overlapping{
+        {{0, 1}, {35, 0}}, {{0, 2}, {35, 0}}, {{0}, {50, 0}}, {{1}, {50, 0}}, {{2}, {50, 0}}};
+    auto cover = minimum_group_cover(3, overlapping);
+    assert(cover && cover->groups == vector<int>({0, 1}) && cover->weight.a == 70);
+    assert(!minimum_group_cover(3, {}));
+    assert(minimum_group_cover(0, {})->groups.empty());
+}
 
-    // Three required rows, two cheap overlapping pairs. Every disjoint
-    // partition needs a singleton and costs at least .35 + .5 = .85.
-    vector<WeightedGroup> overlapping = {
-        {{0, 1}, .35L}, {{0, 2}, .35L},
-        {{0}, .5L}, {{1}, .5L}, {{2}, .5L}};
-    GroupCover cover = minimum_group_cover(3, overlapping);
-    assert(cover.groups == vector<int>({0, 1}));
-    assert(fabsl(cover.weight - .7L) < 1e-15L);
-    assert(minimum_group_cover(0, {}).weight == 0);
-    assert(!isfinite(minimum_group_cover(3, {}).weight));
-
-    // Independent exhaustive oracle for duplicate coverage and overlap.
-    mt19937 rng(1741);
-    for (int trial = 0; trial < 80; ++trial)
-    {
-        vector<WeightedGroup> candidates;
-        for (int i = 0; i < 8; ++i)
-        {
-            int image = 1 + rng() % 15;
-            vector<int> rows;
-            for (int row = 0; row < 4; ++row)
-                if (image & (1 << row)) rows.push_back(row);
-            candidates.push_back({rows, branching_weight({1 + int(rng() % 12)}, 1.2872)});
-        }
-        long double optimum = numeric_limits<long double>::infinity();
-        for (int subset = 1; subset < (1 << candidates.size()); ++subset)
-        {
-            int covered = 0;
-            long double weight = 0;
-            for (int i = 0; i < (int)candidates.size(); ++i)
-                if (subset & (1 << i))
-                {
-                    weight += candidates[i].weight;
-                    for (int row : candidates[i].coverage) covered |= 1 << row;
-                }
-            if (covered == 15)
-                optimum = min(optimum, weight);
-        }
-        GroupCover actual = minimum_group_cover(4, candidates);
-        assert((!isfinite(optimum) && !isfinite(actual.weight)) ||
-               fabsl(actual.weight - optimum) < 1e-12L);
-    }
-    // Actual CNF: overlap improves even over disjoint covers that are allowed
-    // to add dominated rows. All children are constructive, with no imports.
-    bool saved_assumptions = MaxSATSettings.ALLOW_NAMED_ASSUMPTIONS;
-    MaxSATSettings.ALLOW_NAMED_ASSUMPTIONS = false;
-    const double q = 1.2872;
-    CNF *formula = create_dummy_cnf({
-        {2, 0}, {4}, {2, 3, 0}, {4, 0}, {-3},
-        {-2, 3, -4, 0}, {-4, 0}, {2}, {-2, -3, 0}, {-3, -4, 0}});
-    ProofNode proof = formula->branch_group({2, 3, 4}, true, q);
-    assert(proof.vec == vector<int>({6, 8}));
-    assert(proof.cover_groups == vector<vector<int>>({{0, 1, 4, 5}, {5, 7}}));
-    assert(formula->branch_group({2, 3, 4}, false, q).vec == proof.vec);
-    int required = 0;
-    for (int row = 0; row < 8; ++row)
-        if (!proof.subsumptions.count(row)) required |= 1 << row;
-    assert(required == ((1 << 1) | (1 << 4) | (1 << 5) | (1 << 7)));
-    vector<pair<int, long double>> costs;
-    enumerate_substitution_groups(3, [&](const vector<int> &rows) {
-        int coverage = 0;
-        for (int row : rows) coverage |= 1 << row;
-        coverage &= required;
-        if (!coverage) return;
-        GroupResidual residual = materialize_group_residual(*formula, {2, 3, 4}, rows);
-        assert(residual.valid);
-        ProofNode child = analyze_residual(*residual.cnf, q);
-        for (int &d : child.vec) d += residual.base_decrease;
-        long double cost = branching_weight(child.vec, q);
-        if (residual.base_decrease > 0)
-            cost = min(cost, branching_weight({residual.base_decrease}, q));
-        costs.push_back({coverage, cost});
-        destroy_cnf(residual.cnf);
-    });
-    map<int, long double> disjoint_memo;
-    function<long double(int)> disjoint = [&](int remaining) -> long double {
-        if (!remaining) return 0;
-        if (disjoint_memo.count(remaining)) return disjoint_memo.at(remaining);
-        long double best = numeric_limits<long double>::infinity();
-        int first = remaining & -remaining;
-        for (const auto &[coverage, weight] : costs)
-            if ((coverage & first) && (coverage & remaining) == coverage)
-                best = min(best, weight + disjoint(remaining ^ coverage));
-        return disjoint_memo[remaining] = best;
+void test_measure()
+{
+    using namespace weighted;
+    const Rational q(5211, 4000), b(983026, 1000000);
+    Mass five{{1, {-5, 8}}, {1, {-1, 0}}};
+    auto cost = evaluate(five, {q, b});
+    assert(cost < 1 && cost > Rational(999995, 1000000));
+    five[0].powers[1] = 7;
+    assert(evaluate(five, {q, b}) > 1);
+    auto product = Monomial{Rational(2, 3), {-3, 5}} * Monomial{Rational(3, 4), {-2, 3}};
+    assert(product.coefficient == Rational(1, 2) && product.powers == Exponents({-5, 8}));
+    assert(power(1, INT64_MIN) == 1);
+    auto rejects = [](auto action) {
+        try { action(); }
+        catch (const std::exception &) { return true; }
+        return false;
     };
-    assert(fabsl(disjoint(required) - branching_weight({6, 7}, q)) < 1e-12L);
-    assert(branching_weight(proof.vec, q) < disjoint(required));
+    assert(rejects([] { power(0, -1); }));
+    assert(rejects([] { Monomial{1, {INT64_MAX}} * Monomial{1, {1}}; }));
+    assert(rejects([] { Monomial{1, {INT64_MIN}} * Monomial{1, {-1}}; }));
+    assert(rejects([&] { evaluate(five, {q}); }));
 
-    // Independently check the semantic identity at every tail valuation,
-    // including the overlapping row and all additional dominated rows.
-    map<int, int> tail_index;
-    for (const auto &clause : proof.formula_snapshot)
-        for (int literal : clause)
-            if (literal >= SNAP_TAIL_ANY_BASE && !tail_index.count(literal))
-                tail_index.emplace(literal, tail_index.size());
-    auto optimum = [&](const vector<vector<int>> &snapshot, int boundary) {
-        int best = 0;
-        for (int assignment = 0; assignment < 8; ++assignment)
-        {
-            int score = 0;
-            for (const auto &clause : snapshot)
+    auto item = baseline_cases().front();
+    auto bounds = maximum_degree(item.formula, false);
+    assert(bounds.lower == 4 && !bounds.upper);
+    auto proof = search(item, CostTable(parse_target("1.3803"), 4), 2);
+    assert(evaluate(mass(proof, clauses), {q}) == evaluate(from_vector(branching_vector(proof)), {q}));
+    auto potential = [](const Formula &f) {
+        return Exponents{clauses(f)[0], static_cast<int64_t>(occurrences(f).size())};
+    };
+    assert(evaluate(mass(proof, potential), {q, b}) == evaluate(mass(proof, clauses), {q}) / b);
+}
+
+void test_scenarios()
+{
+    using weighted::Rational;
+    using Costs = vector<Rational>;
+    vector<ScenarioGroup> actions{
+        {{0}, {{2, 10}, {7, 10}}}, {{0}, {{6, 10}, {3, 10}}}, {{1}, {{4, 10}, {7, 10}}}};
+    for (int permutation = 0; permutation < 2; ++permutation)
+    {
+        int feasible = 0;
+        for (const auto &cover : pareto_group_covers(2, 2, actions))
+            if (cover.costs[0] <= 1 && cover.costs[1] <= 1)
             {
-                bool satisfied = false;
-                for (int literal : clause)
-                {
-                    if (literal >= SNAP_TAIL_ANY_BASE)
-                        satisfied |= (boundary >> tail_index.at(literal)) & 1;
-                    else
-                        satisfied |= bool((assignment >> (abs(literal) - 2)) & 1) == (literal > 0);
-                }
-                score += satisfied;
+                ++feasible;
+                assert(cover.costs == Costs({1, 1}));
+                assert(set<int>(cover.groups.begin(), cover.groups.end()) == set<int>({1, 2}));
             }
-            best = max(best, score);
-        }
-        return best;
-    };
-    for (int boundary = 0; boundary < (1 << tail_index.size()); ++boundary)
-    {
-        int children_best = 0;
-        for (size_t i = 0; i < proof.alternatives.size(); ++i)
-        {
-            const auto &alternative = proof.alternatives[i];
-            assert(alternative.represented_masks == proof.cover_groups[i]);
-            assert(alternative.decrease == int(proof.formula_snapshot.size()) -
-                   int(alternative.proof->formula_snapshot.size()));
-            children_best = max(children_best, alternative.offset +
-                optimum(alternative.proof->formula_snapshot, boundary));
-        }
-        assert(optimum(proof.formula_snapshot, boundary) == children_best);
+        assert(feasible == 1);
+        for (auto &a : actions) swap(a.costs[0], a.costs[1]);
     }
-    delete_dummy_cnf(formula);
-    MaxSATSettings.ALLOW_NAMED_ASSUMPTIONS = saved_assumptions;
 
-    // A group with zero decrease and no continuation leaves a recursive call.
-    CNF *unchanged = create_dummy_cnf({{3, 0}, {3, 0}, {-3, 0}, {-3, 0}});
-    ProofNode no_cover = unchanged->branch_group({}, true, q);
-    assert(no_cover.vec == vector<int>({0}));
-    assert(no_cover.formula_snapshot == unchanged->get_cert_snapshot());
-    delete_dummy_cnf(unchanged);
-    // Four selected variables, all 16 assignments undominated. This used to
-    // require enumerating partitions of a 16-element set.
-    vector<vector<int>> four_snapshot;
-    for (int var = 2; var <= 5; ++var)
-        for (int copy = 0; copy < 2; ++copy)
+    mt19937 rng(17);
+    for (int round = 0; round < 80; ++round)
+    {
+        actions.clear();
+        for (int i = 0; i < 7; ++i)
         {
-            four_snapshot.push_back({var, 0});
-            four_snapshot.push_back({-var, 0});
+            ScenarioGroup group{{}, {Rational(rng() % 9, 10), Rational(rng() % 9, 10)}};
+            for (int r = 0; r < 4; ++r)
+                if (rng() % 2) group.coverage.push_back(r);
+            actions.push_back(group);
         }
-    CNF *four = create_dummy_cnf(four_snapshot);
-    ProofNode four_proof = four->branch_group({2, 3, 4, 5}, true, q);
-    assert(four_proof.subsumptions.empty());
-    assert(four->branch_group({2, 3, 4, 5}, false, q).vec == four_proof.vec);
-    delete_dummy_cnf(four);
-    cout << "Substitution groups and exact weighted cover tests passed\n";
-}
-
-void test_step51()
-{
-    bool saved = MaxSATSettings.ALLOW_NAMED_ASSUMPTIONS;
-    MaxSATSettings.ALLOW_NAMED_ASSUMPTIONS = false;
-    for (int sign : {1, -1})
-    {
-        CNF *formula = create_dummy_cnf({
-            {2 * sign, 0, 1}, {2 * sign, 0}, {2 * sign, 0},
-            {-2 * sign}, {-2 * sign, 0}});
-        ProofNode proof = analyze_residual(*formula, 1.2872);
-        assert(proof.type == "branch" && proof.rule.empty());
-        assert(proof.pivot_id == 2 && proof.children.size() == 2);
-        assert(proof.vec == (sign == 1 ? vector<int>{4, 2} : vector<int>{2, 4}));
-        assert(proof.offset_true == (sign == 1 ? 3 : 2));
-        assert(proof.offset_false == (sign == 1 ? 2 : 3));
-        for (const auto &child : proof.children)
+        auto sum = [&](const vector<int> &ids) {
+            Costs value(2);
+            set<int> rows;
+            for (int id : ids)
+            {
+                auto &a = actions.at(id);
+                rows.insert(a.coverage.begin(), a.coverage.end());
+                for (int i = 0; i < 2; ++i) value[i] += a.costs[i];
+            }
+            return rows.size() == 4 ? value : Costs{};
+        };
+        set<Costs> all, expected, actual;
+        for (int mask = 0; mask < 128; ++mask)
         {
-            assert(child.type == "leaf" && child.rule.empty() && child.vec == vector<int>{0});
-            // Mixed boundary markers survive in the full instance but the
-            // tail-only clause leaves this local assignment snapshot.
-            assert(child.formula_snapshot.empty());
+            vector<int> ids;
+            for (int i = 0; i < 7; ++i) if (mask & (1 << i)) ids.push_back(i);
+            auto value = sum(ids);
+            if (!value.empty()) all.insert(value);
         }
-        delete_dummy_cnf(formula);
+        for (const auto &x : all)
+            if (none_of(all.begin(), all.end(), [&](const Costs &y) {
+                return x != y && y[0] <= x[0] && y[1] <= x[1];
+            })) expected.insert(x);
+        for (const auto &cover : pareto_group_covers(4, 2, actions))
+        {
+            assert(sum(cover.groups) == cover.costs);
+            assert(actual.insert(cover.costs).second);
+        }
+        assert(actual == expected);
     }
-    MaxSATSettings.ALLOW_NAMED_ASSUMPTIONS = saved;
-    cout << "Constructive Step 5.1 tests passed\n";
 }
-
-void test_weighted_search()
-{
-    const double q = 1.2872;
-    assert(branching_factor({1, 8}) < branching_factor({2, 5}));
-    assert(branching_weight({2, 5}, q) < branching_weight({1, 8}, q));
-    assert(branching_weight({0}, q) == 1.0L);
-    assert(!meets_branching_target({0}, q));
-    assert(!meets_branching_target({0, 8}, q));
-    assert(!meets_branching_target({}, q));
-    assert(meets_branching_target({1, 1}, 2.0));
-    assert(!meets_branching_target({1, 1}, 1.9));
-    bool rejected = false;
-    try { branching_weight({1}, 1.0); }
-    catch (const invalid_argument &) { rejected = true; }
-    assert(rejected);
-
-    // Both lemmas apply without an intervening RR.  Their cost curves cross:
-    // the chosen root strategy must change when the target changes.
-    CNF *input = create_dummy_cnf({
-        {2, 0}, {2, 0}, {-2, 0},
-        {3}, {3, 0}, {-3, 0}, {-3, 0}});
-    bool saved_assumptions = MaxSATSettings.ALLOW_NAMED_ASSUMPTIONS;
-    MaxSATSettings.ALLOW_NAMED_ASSUMPTIONS = true;
-    ProofNode low = analyze_residual(*input, 1.233);
-    ProofNode high = analyze_residual(*input, q);
-    assert(low.rule == "lemma3" && low.vec == vector<int>({1, 8}));
-    assert(high.rule == "lemma4" && high.vec == vector<int>({2, 5}));
-    for (double target : {1.233, q, 1.5})
-    {
-        ProofNode group = input->branch_group({2, 3}, false, target);
-        ProofNode proof = input->branch_group({2, 3}, true, target);
-        assert(group.vec == proof.vec);
-    }
-    ProofNode lemma4_reduction_bound = analyze_residual(*input, 1.5);
-    assert(lemma4_reduction_bound.rule == "lemma4");
-    assert(lemma4_reduction_bound.vec == vector<int>({1}));
-    assert(lemma4_reduction_bound.assumption_branch_vector == vector<int>({2, 5}));
-
-    CNF *two_singletons = create_dummy_cnf({
-        {2, 0}, {2, 0}, {-2}, {-3, 0}, {-3, 0}, {3}});
-    ProofNode composed = analyze_residual(*two_singletons, q);
-    assert(composed.rule == "double_lemma3" && composed.vec == vector<int>({2, 9, 8}));
-    ProofNode double_reduction_bound = analyze_residual(*two_singletons, 1.5);
-    assert(double_reduction_bound.rule == "double_lemma3");
-    assert(double_reduction_bound.vec == vector<int>({1}));
-    assert(double_reduction_bound.assumption_branch_vector == composed.vec);
-    delete_dummy_cnf(two_singletons);
-
-    MaxSATSettings.ALLOW_NAMED_ASSUMPTIONS = saved_assumptions;
-    delete_dummy_cnf(input);
-    cout << "Fixed-target weighted search tests passed\n";
-}
-
-static vector<vector<int>> sorted_snapshot(CNF *cnf)
-{
-    vector<vector<int>> snapshot = cnf->get_snapshot();
-    for (auto &clause : snapshot)
-        sort(clause.begin(), clause.end());
-    sort(snapshot.begin(), snapshot.end());
-    return snapshot;
-}
-
-static void check_constructive_reduction(const vector<vector<int>> &input,
-                                         const string &expected_rule,
-                                         int expected_decrease,
-                                         vector<vector<int>> expected_formula,
-                                         bool isolate_rule = false)
-{
-    CNF *cnf = create_dummy_cnf(input);
-    ReductionStep step = isolate_rule
-                             ? apply_named_reduction(*cnf, expected_rule)
-                             : apply_first_reduction(*cnf);
-    assert(step.applied);
-    assert(step.rule == expected_rule);
-    assert(step.decrease == expected_decrease);
-    for (auto &clause : expected_formula)
-        sort(clause.begin(), clause.end());
-    sort(expected_formula.begin(), expected_formula.end());
-    assert(sorted_snapshot(step.cnf) == expected_formula);
-    destroy_cnf(step.cnf);
-    delete_dummy_cnf(cnf);
-}
-
-void test_constructive_reductions()
-{
-    check_constructive_reduction({{2, -2, 3}, {4, 0}},
-                                 "RR1", 1, {{4, 0}}, true);
-    check_constructive_reduction({{2, 0}, {-2, 1}},
-                                 "RR2", 1, {{0, 1}});
-    check_constructive_reduction({{2}, {2, 0}, {-2, 1}},
-                                 "RR3", 2, {{1}});
-    check_constructive_reduction({{2, 3}, {-2, 3}, {2, 0}, {-2, 1},
-                                  {-3, 0}, {-3, 1}},
-                                 "RR4", 1,
-                                 {{3}, {2, 0}, {-2, 1}, {-3, 0}, {-3, 1}});
-    check_constructive_reduction({{2, 3}, {2, 4}, {-2, 5}},
-                                 "RR5", 1,
-                                 {{3, 5}, {-3, 4, 5}}, true);
-    check_constructive_reduction({{2, 0}, {2, 1}, {-2, 3, 0},
-                                  {3, 1}, {-3, 0}},
-                                 "RR6", 1,
-                                 {{3, 0}, {3, 0, 1}, {3, 1}, {-3, 0}});
-    check_constructive_reduction({{2, 3}, {2, 3, 4},
-                                  {-2, -3, 5}, {-3, 6}},
-                                 "RR7", 0,
-                                 {{2, -2}, {2, -2, 4},
-                                  {-2, 2, 5}, {2, 6}}, true);
-    check_constructive_reduction({{2, 3, 4}, {-2, -3, 5}, {-2, 6}},
-                                 "RR8", 1,
-                                 {{-2, -3, 5}, {-2, 6}}, true);
-    check_constructive_reduction({{2, 4}, {2, 5},
-                                  {-2, 3, 6}, {-2, 3, 7}, {-3}},
-                                 "RR9", 0,
-                                 {{3, 4, 6}, {3, 4, 7},
-                                  {3, 5, 6}, {3, 5, 7}, {-3}}, true);
-
-    CNF *cascade_input = create_dummy_cnf({{2, 3}, {-2, 3}, {-3, 0}});
-    ReductionFixpoint cascade = reduce_to_fixpoint(*cascade_input);
-    assert(cascade.total_decrease == 2);
-    assert(cascade.steps.size() == 2);
-    assert(cascade.steps[0].rule == "RR2");
-    assert(cascade.steps[1].rule == "RR2");
-    vector<vector<int>> cascade_expected = {{0}};
-    assert(sorted_snapshot(cascade.cnf) == cascade_expected);
-    destroy_cnf(cascade.cnf);
-    ProofNode cascade_proof = analyze_residual(*cascade_input, 1.2872);
-    assert(cascade_proof.vec == vector<int>({2}));
-    assert(cascade_proof.formula_snapshot == cascade_input->get_cert_snapshot());
-    assert(cascade_proof.rule == "RR2" && cascade_proof.children.size() == 1);
-    assert(cascade_proof.children[0].rule == "RR2");
-    delete_dummy_cnf(cascade_input);
-
-    CNF *lemma3_input = create_dummy_cnf({{0, 4}, {0, -4}, {0, -4}});
-    ProofNode lemma3 = analyze_residual(*lemma3_input, 1.2873);
-    assert(lemma3.rule == "lemma3");
-    assert(lemma3.vec == vector<int>({1, 8}));
-
-    MaxSATSettings.ALLOW_NAMED_ASSUMPTIONS = false;
-    ProofNode strict_lemma3 = analyze_residual(*lemma3_input, 1.2873);
-    assert(strict_lemma3.rule.empty());
-    assert(strict_lemma3.vec == vector<int>({0}));
-    MaxSATSettings.ALLOW_NAMED_ASSUMPTIONS = true;
-    delete_dummy_cnf(lemma3_input);
-
-    CNF *missing_position = create_dummy_cnf({{2}, {-2}});
-    vector<CNF *> unchanged = add_new_var_in_place(
-        missing_position, "missing_position_witness",
-        [](CNF *) { return -1; });
-    assert(unchanged.size() == 1);
-    assert(unchanged[0] == missing_position);
-    delete_dummy_cnf(missing_position);
-
-    // Regression from the remaining (3,2)-case: after either assignment of
-    // x, z becomes a 3-variable and Lemma 3 must be composed in the child.
-    CNF *child_pipeline = create_dummy_cnf({
-        {0, 2, 3}, {0, 2, 4}, {0, 2}, {0, -2, 3}, {0, -2, 4},
-        {0, 3}, {0, 3}, {-3}, {0, -4}, {0, -4}});
-    const vector<int> expected_child_vec = {11, 10, 4, 3};
-    ProofNode grouped_child = child_pipeline->branch_group({2, 3, 4});
-    assert(is_permutation(grouped_child.vec.begin(), grouped_child.vec.end(),
-                          expected_child_vec.begin(), expected_child_vec.end()));
-    assert(grouped_child.tau < 1.28855);
-    delete_dummy_cnf(child_pipeline);
-
-    // Step 5.3: z is a (4,1)-singleton.  Continue with RR6 in z=1,
-    // but leave z=0 as a recursive stop instead of forcing Lemma 2 there.
-    CNF *step53_input = create_dummy_cnf({
-        {0, 2, 3}, {0, 2}, {0, 2}, {1, -2, 3}, {0, -2, 4},
-        {0, 3, 4}, {0, 3, 4}, {-3}, {0, 4}, {-4}});
-    vector<int> expected_step53 = {6, 1};
-    ProofNode step53_group = step53_input->branch_group({2, 3, 4});
-    assert(branching_weight(step53_group.vec, 1.2873) <= branching_weight(expected_step53, 1.2873));
-    delete_dummy_cnf(step53_input);
-
-    auto check_step55 = [&](const vector<vector<int>> &formula)
-    {
-        CNF *input = create_dummy_cnf(formula);
-        vector<int> expected = {11, 10, 4, 3};
-        ProofNode grouped = input->branch_group({2, 3, 4});
-        assert(branching_weight(grouped.vec, 1.2873) <= branching_weight(expected, 1.2873));
-        delete_dummy_cnf(input);
-    };
-
-    check_step55({
-        {1, 2}, {0, 2}, {0, 2}, {0, -2, 3}, {0, -2, 4},
-        {0, 3, 4}, {0, 3}, {-3}, {0, 4}, {-4}});
-    check_step55({
-        {1, 2}, {0, 2}, {0, 2}, {0, -2, 3}, {0, -2, 4},
-        {0, 3}, {0, 3}, {-3}, {0, 4}, {0, 4}, {-4}});
-
-    cout << "RR1--RR9 constructive tests passed\n";
-}
-
 } // namespace
 
 int main()
 {
-    preprocess();
-    test_weighted_search();
+    test_weighted_cnf();
+    test_expose_nonempty_tail();
     test_group_cover();
-    test_constructive_reductions();
-    test_safety();
-    test_step51();
+    test_measure();
+    test_scenarios();
+    std::cout << "Weighted CNF and exact group cover tests passed\n";
 }

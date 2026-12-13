@@ -1,217 +1,221 @@
+#include "cert_json.h"
 #include "cert_logger.h"
+#include "refine.h"
+#include "residual_search.h"
 
-#include <fstream>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
 
-CertLogger global_logger;
-std::ofstream out;
+namespace weighted {
+namespace {
+constexpr char format[] = "weighted-maxsat-local-proof-v1";
+constexpr char baseline_profile[] = "sqrt2-priority-v1";
+constexpr char refined_profile[] = "bounded-degree-refinement-v1";
 
-void CertLogger::init(const std::string &filename)
-{
-    out.open(filename, std::ios::out | std::ios::trunc);
-    if (!out.is_open())
-        throw std::runtime_error("Cannot open certificate log: " + filename);
-}
+using namespace json;
+} // namespace
 
-void CertLogger::close()
+namespace json {
+void choice(std::ostream &out, const TailChoice &value)
 {
-    if (out.is_open()) out.close();
-}
-
-std::string CertLogger::formula_to_json(
-    const std::vector<std::vector<int>> &snapshot)
-{
-    std::ostringstream ss;
-    ss << '[';
-    for (size_t i = 0; i < snapshot.size(); ++i)
+    if (value.positive)
     {
-        ss << '[';
-        for (size_t j = 0; j < snapshot[i].size(); ++j)
+        out << "{\"degrees\":[" << value.positive << ',' << value.negative
+            << "],\"placements\":";
+        integers(out, value.placements);
+        out << '}';
+    }
+    else out << "\"empty\"";
+}
+
+void expression(std::ostream &out, const Weight &weight)
+{
+    if (weight.kind == Weight::constant)
+        out << "{\"integer\":\"" << weight.value << "\"}";
+    else if (weight.kind == Weight::symbol)
+        out << "{\"input\":" << weight.parameter << '}';
+    else
+    {
+        const char *op = weight.kind == Weight::sum ? "sum" :
+                         weight.kind == Weight::minimum ? "min" : "max";
+        out << "{\"" << op << "\":[";
+        for (std::size_t i = 0; i < weight.args.size(); ++i)
         {
-            if (j) ss << ',';
-            int value = snapshot[i][j];
-            if (value >= SNAP_TAIL_NONEMPTY_BASE)
-                ss << "{\"tail\":" << (value - SNAP_TAIL_NONEMPTY_BASE)
-                   << ",\"kind\":\"nonempty\"}";
-            else if (value >= SNAP_TAIL_ANY_BASE)
-                ss << "{\"tail\":" << (value - SNAP_TAIL_ANY_BASE)
-                   << ",\"kind\":\"any\"}";
-            else
-                ss << value;
+            if (i) out << ',';
+            expression(out, weight.args[i]);
         }
-        ss << ']';
-        if (i + 1 != snapshot.size()) ss << ',';
+        out << "]}";
     }
-    ss << ']';
-    return ss.str();
 }
 
-namespace
+void formula(std::ostream &out, const Formula &value)
 {
-void write_ids(std::ostringstream &ss, const std::vector<long long> &ids)
-{
-    ss << '[';
-    for (size_t i = 0; i < ids.size(); ++i)
+    out << "{\"next_id\":" << value.next_id << ",\"clauses\":[";
+    for (std::size_t i = 0; i < value.clauses.size(); ++i)
     {
-        if (i) ss << ',';
-        ss << ids[i];
-    }
-    ss << ']';
-}
-}
-
-void CertLogger::log_add_variable(
-    long long parent_id, const std::vector<std::vector<int>> &snapshot,
-    int var_id, int pos_deg, int neg_deg, LitType type,
-    const std::vector<long long> &children_ids)
-{
-    if (!out.is_open()) return;
-    if (!snapshot.empty())
-        throw std::logic_error("add declares the root family only; use addpos for refinements");
-    std::ostringstream ss;
-    ss << "{\"node_id\":" << parent_id
-       << ",\"kind\":\"root_family\""
-       << ",\"formula\":" << formula_to_json(snapshot)
-       << ",\"variable\":" << var_id
-       << ",\"positive\":" << pos_deg
-       << ",\"negative\":" << neg_deg
-       << ",\"singleton\":" << (type == SINGLETON ? "true" : "false")
-       << ",\"children_ids\":";
-    write_ids(ss, children_ids);
-    ss << "}\n";
-    out << ss.str();
-}
-
-void CertLogger::log_addpos(
-    long long parent_id, const std::vector<std::vector<int>> &snapshot,
-    int var_id, int target_pos, const std::vector<LiteralDegType> &degrees,
-    const std::vector<long long> &children_ids)
-{
-    if (!out.is_open()) return;
-    std::ostringstream ss;
-    ss << "{\"node_id\":" << parent_id
-       << ",\"kind\":\"refine\",\"rule\":\"expose_at_clause\""
-       << ",\"formula\":" << formula_to_json(snapshot)
-       << ",\"variable\":" << var_id
-       << ",\"clause\":" << target_pos << ",\"degrees\":[";
-    for (size_t i = 0; i < degrees.size(); ++i)
-    {
-        if (i) ss << ',';
-        ss << '[' << degrees[i].i << ',' << degrees[i].j << ','
-           << (degrees[i].type == SINGLETON ? "true" : "false") << ']';
-    }
-    ss << "],\"children_ids\":";
-    write_ids(ss, children_ids);
-    ss << "}\n";
-    out << ss.str();
-}
-
-void CertLogger::log_divide(
-    long long parent_id, const std::vector<std::vector<int>> &snapshot,
-    int target_idx, long long child_empty, long long child_not_empty)
-{
-    if (!out.is_open()) return;
-    out << "{\"node_id\":" << parent_id
-        << ",\"kind\":\"refine\",\"rule\":\"tail_empty_or_nonempty\""
-        << ",\"formula\":" << formula_to_json(snapshot)
-        << ",\"clause\":" << target_idx
-        << ",\"children_ids\":[" << child_empty << ',' << child_not_empty
-        << "]}\n";
-}
-
-std::string CertLogger::proof_node_to_json(const ProofNode &node)
-{
-    std::ostringstream ss;
-    const std::string formula = formula_to_json(node.formula_snapshot);
-    const bool is_call = node.type == "leaf" && node.vec.size() == 1 &&
-                         node.vec[0] == 0 && node.tau >= 99.0;
-
-    if (is_call)
-    {
-        ss << "{\"kind\":\"call\",\"formula\":" << formula << '}';
-        return ss.str();
-    }
-
-    if (node.type == "leaf" && !node.rule.empty())
-    {
-        if (!MaxSATSettings.ALLOW_NAMED_ASSUMPTIONS)
-            throw std::logic_error(
-                "strict proof mode reached a named assumption: " + node.rule);
-        if (node.assumption_branch_vector.empty())
-            throw std::logic_error("missing branching case for imported lemma: " + node.rule);
-        ss << "{\"kind\":\"assumption\",\"formula\":" << formula
-           << ",\"name\":\"" << node.rule << "\",\"vector\":[";
-        for (size_t i = 0; i < node.assumption_branch_vector.size(); ++i)
+        if (i) out << ',';
+        const auto &clause = value.clauses[i];
+        out << "{\"id\":" << clause.id << ",\"literals\":";
+        integers(out, clause.literals);
+        out << ",\"tails\":[";
+        for (std::size_t j = 0; j < clause.tails.size(); ++j)
         {
-            if (i) ss << ',';
-            ss << node.assumption_branch_vector[i];
+            if (j) out << ',';
+            const auto &tail = clause.tails[j];
+            out << "{\"id\":" << tail.id << ",\"kind\":\""
+                << (tail.nonempty ? "nonempty" : "any") << "\"}";
         }
-        ss << "]}";
-        return ss.str();
+        out << "],\"weight\":";
+        expression(out, clause.weight);
+        out << '}';
     }
-
-    if (node.type == "enumeration" && !node.alternatives.empty())
-    {
-        ss << "{\"kind\":\"decompose\",\"transition\":\"semantic\""
-           << ",\"formula\":" << formula << ",\"alternatives\":[";
-        for (size_t i = 0; i < node.alternatives.size(); ++i)
-        {
-            if (i) ss << ',';
-            const ProofAlternative &alternative = node.alternatives[i];
-            ss << "{\"offset\":" << alternative.offset
-               << ",\"decrease\":" << alternative.decrease
-               << ",\"formula\":"
-               << formula_to_json(alternative.proof->formula_snapshot)
-               << ",\"proof\":" << proof_node_to_json(*alternative.proof) << '}';
-        }
-        ss << "]}";
-        return ss.str();
-    }
-
-    if (node.type == "branch" && node.children.size() == 2)
-    {
-        ss << "{\"kind\":\"decompose\",\"transition\":\"assign\""
-           << ",\"formula\":" << formula
-           << ",\"variable\":" << node.pivot_id
-           << ",\"alternatives\":["
-           << "{\"offset\":" << node.offset_true
-           << ",\"decrease\":" << node.decrease_true
-           << ",\"formula\":" << formula_to_json(node.children[0].formula_snapshot)
-           << ",\"proof\":" << proof_node_to_json(node.children[0]) << "},"
-           << "{\"offset\":" << node.offset_false
-           << ",\"decrease\":" << node.decrease_false
-           << ",\"formula\":" << formula_to_json(node.children[1].formula_snapshot)
-           << ",\"proof\":" << proof_node_to_json(node.children[1]) << "}] }";
-        return ss.str();
-    }
-
-    if (node.type == "reduction" && node.children.size() == 1)
-    {
-        int decrease = (int)node.formula_snapshot.size() -
-                       (int)node.children[0].formula_snapshot.size();
-        ss << "{\"kind\":\"decompose\",\"transition\":\"semantic\""
-           << ",\"formula\":" << formula
-           << ",\"alternatives\":[{\"offset\":\"infer\""
-           << ",\"decrease\":" << decrease
-           << ",\"formula\":" << formula_to_json(node.children[0].formula_snapshot)
-           << ",\"proof\":" << proof_node_to_json(node.children[0]) << "}]"
-           << '}';
-        return ss.str();
-    }
-
-    throw std::logic_error("Cannot serialize an incomplete proof node: " + node.type);
-
+    out << "]}";
 }
 
-void CertLogger::log_proof_tree(long long parent_id,
-                                const ProofNode &root_node)
+} // namespace json
+
+namespace {
+void proof(std::ostream &out, const Proof &node)
 {
-    if (!out.is_open()) return;
-    out << "{\"node_id\":" << parent_id
-        << ",\"kind\":\"strategy\",\"formula\":"
-        << formula_to_json(root_node.formula_snapshot)
-        << ",\"proof\":"
-        << proof_node_to_json(root_node) << "}\n";
+    out << "{\"kind\":\"" << node.kind << "\",\"formula\":";
+    formula(out, node.formula);
+    if (node.pivot) out << ",\"pivot\":" << node.pivot;
+    if (node.kind == "cover")
+    {
+        out << ",\"variables\":";
+        integers(out, node.variables);
+    }
+    if (node.kind != "call")
+    {
+        out << ",\"alternatives\":[";
+        for (std::size_t i = 0; i < node.alternatives.size(); ++i)
+        {
+            if (i) out << ',';
+            const auto &alt = node.alternatives[i];
+            out << "{\"offset\":";
+            expression(out, alt.offset);
+            out << ",\"decrease\":" << alt.decrease;
+            if (node.kind == "cover")
+            {
+                out << ",\"rows\":";
+                integers(out, alt.rows);
+            }
+            out << ",\"proof\":";
+            proof(out, *alt.proof);
+            out << '}';
+        }
+        out << ']';
+    }
+    out << '}';
 }
+
+void coverage(std::ostream &out, const BalancedCoverage &node)
+{
+    if (!node.inspected_clause)
+    {
+        out << "{\"kind\":\"strategy\",\"proof\":";
+        proof(out, node.proof);
+        out << '}';
+        return;
+    }
+    out << "{\"kind\":\"inspect\",\"clause\":" << node.inspected_clause << ",\"children\":[";
+    for (std::size_t i = 0; i < node.children.size(); ++i)
+    {
+        if (i) out << ',';
+        const auto &child = node.children[i];
+        out << "{\"choice\":";
+        choice(out, child.choice);
+        out << ",\"coverage\":";
+        coverage(out, child);
+        out << '}';
+    }
+    out << "]}";
+}
+
+void case_name(std::ostream &out, const TemplateCase &item)
+{
+    if (item.balanced) out << "(2,2)";
+    else
+    {
+        out << "(2,1) nonunit, y+=" << item.neighbor_positive << ", placements=";
+        integers(out, item.placements);
+    }
+}
+} // namespace
+
+int generate_certificate(std::istream &input, std::ostream &log, std::ostream &diagnostics)
+{
+    std::string target_text, depth_text, inspection_text, extra;
+    auto count = [](const std::string &text) { return text.size() == 1 && text[0] >= '0' && text[0] <= '3'; };
+    if (!(input >> target_text >> depth_text) || !count(depth_text) ||
+        ((input >> inspection_text) && (!count(inspection_text) || (input >> extra))))
+        throw std::invalid_argument("expected TARGET DEPTH [INSPECTIONS] (counts 0..3)");
+    const auto target = parse_target(target_text);
+    const auto depth = static_cast<unsigned>(depth_text[0] - '0');
+    const auto inspections = inspection_text.empty() ? 0u : static_cast<unsigned>(inspection_text[0] - '0');
+
+    const auto cases = baseline_cases();
+    std::ostringstream records;
+    std::size_t unresolved = 0;
+    const CostTable analytic(target, 4);
+    for (const Vector &vector : {Vector{3, 2}, Vector{4, 1}})
+        if (!analytic.accepts(vector))
+        {
+            diagnostics << "Unresolved strict dispatcher case: ";
+            integers(diagnostics, vector);
+            diagnostics << '\n';
+            ++unresolved;
+        }
+    for (const auto &item : cases)
+    {
+        if (item.balanced && inspections)
+        {
+            auto audit = audit_balanced(target, inspections, depth, diagnostics);
+            unresolved += audit.unresolved;
+            if (!audit.unresolved)
+            {
+                records << "{\"family\":\"balanced22\",\"coverage\":";
+                coverage(records, audit.coverage);
+                records << "}\n";
+            }
+            continue;
+        }
+        const CostTable costs(target, item.formula.clauses.size());
+        auto strategy = search(item, costs, depth);
+        const auto drops = branching_vector(strategy);
+        const bool passes = costs.accepts(drops);
+        diagnostics << (passes ? "Covered " : "Unresolved ");
+        case_name(diagnostics, item);
+        diagnostics << ": ";
+        integers(diagnostics, drops);
+        diagnostics << '\n';
+        if (!passes)
+        {
+            ++unresolved;
+            continue;
+        }
+        records << "{\"family\":\"" << (item.balanced ? "balanced22" : "minority21") << '"';
+        if (!item.balanced)
+        {
+            records << ",\"neighbor_positive\":" << item.neighbor_positive << ",\"placements\":";
+            integers(records, item.placements);
+        }
+        records << ",\"proof\":";
+        proof(records, strategy);
+        records << "}\n";
+    }
+    if (unresolved)
+    {
+        diagnostics << unresolved << " unresolved cases; no certificate emitted\n";
+        return 1;
+    }
+    log << "{\"format\":\"" << format << "\",\"profile\":\""
+        << (inspections ? refined_profile : baseline_profile) << "\",\"target\":";
+    if (target.sqrt2) log << "\"sqrt2\"";
+    else log << "{\"numerator\":" << target.numerator << ",\"denominator\":" << target.denominator << '}';
+    log << ",\"case_count\":" << cases.size() << "}\n" << records.str();
+    if (!log) throw std::runtime_error("could not write certificate log");
+    return 0;
+}
+} // namespace weighted

@@ -1,0 +1,5 @@
+{
+  "sqrt2 0": {"profile":"sqrt2-priority-v1","leaves":12,"inspections":0},
+  "13803/10000 3 2": {"profile":"bounded-degree-refinement-v1","leaves":470,"inspections":4,"nodes":2222},
+  "1.30275 3 2": {"strict":2,"balanced22":111,"minority21":4}
+}

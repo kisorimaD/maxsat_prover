@@ -1,115 +1,159 @@
 # MaxSAT Prover
 
-A certificate generator for the `(3,2)`-literal bottleneck in the MaxSAT
-branching analysis. The C++ generator enumerates local templates and assignments, then searches for
-groups with low-cost continuations on their residual formulas.
-An independent Python checker validates coverage, local optimum identities
-and the branching inequality using exact rational arithmetic.
+A strategy generator and independent verifier for **Weighted MaxSAT** with
+arbitrary-width soft clauses and positive binary integer weights. `m` counts
+clause instances, including duplicates. The repository checks the local
+recurrences of a branching algorithm; it is not a WCNF instance solver.
 
-## Requirements
+See the [five-stage development plan](docs/research/research-prover-roadmap.md)
+and the [research notes and proofs](docs/research/README.md).
 
-- A C++17 compiler (`g++` by default) and GNU Make
-- Python 3 with NumPy (`python3 -m pip install numpy`)
+## Build and run
 
-## Reproduce the bottleneck result
+Requirements: a C++17 compiler, GNU Make, Boost headers (Multiprecision and Rational), and
+Python 3 (standard library only).
 
 ```sh
-make certificate
+make check        # C++ and Python tests
+make certificate  # q = 1.3803, the full adaptive weighted profile
 ```
 
-This builds the generator, runs `solve.txt`, assembles `proof_tree.json`, and
-checks it at `q = 1.2872`. Generation must leave zero unresolved cases; an
-incomplete proof log is rejected during assembly. Generated artifacts are
-ignored by Git. The steps can also be run separately:
+`make certificate` invokes the batch generator, assembles
+`pre_certificate.jsonl` into `proof_tree.json`, then checks it independently.
+It accepts 470 strategy leaves and two analytic branching vectors at
+`q = 13803/10000 < √2`, without imported Xiao lemmas. With the polynomial
+matching terminal this yields `O*(1.3803^m)` for the stated weighted model.
+See [the bottleneck report](docs/bottleneck.md) for formulas and bounds.
+
+## Stage 1 compatibility certificate
+
+Run from the repository root. The C++ worker searches afresh. The Python
+driver checks its entire output before replacing the destination file.
+Omitting `--out` sends the checked JSONL to stdout.
 
 ```sh
-make
+make check-v2
+work=$(mktemp -d)
+./maxsat_prover generate-v2 --profile weighted-compat-v1 --target 13803/10000 \
+    --depth 3 --inspections 2 --out "$work/proof.jsonl" --unresolved "$work/open.jsonl"
+python3 verify_certificate_v2.py "$work/proof.jsonl" --profile weighted-compat-v1 \
+    --report "$work/report.json"
+```
+
+This profile uses rational `q > 1` and the single feature `m`. The two
+search limits default to 3 and 2 and accept integers from 0 through 3.
+The report gives `origin=derived` for the fixed dispatcher and
+`status=conditional` because the matching terminal is an external lemma.
+The 2224 graph nodes at the pinned target include the dispatcher and terminal.
+At `--target 1.30275` the command exits unsuccessfully with 2 strict,
+111 balanced and 4 minority obligations in the separate JSONL log.
+
+The stream contains a header, nodes with unique positive IDs in arbitrary
+order, and a final root reference. The dispatcher names every case and the
+terminal. Inspections require every possible tail choice. Each strategy edge
+records the objective offset, signed feature difference and child ID.
+The checker reconstructs transitions, coverage, progress and exact costs
+from the selected profile. It checks the unit budget at strategy roots.
+Shared nodes require identical contexts. Rational pairs have a positive
+denominator.
+
+The C++ API in `include/measure.h` also evaluates a proof with a supplied
+integer feature map and rational bases. Use `mass(proof, potential)` followed
+by `evaluate(terms, bases)`. Open templates only give bounds on global
+features. A new potential needs its own feature justification before it
+can be used in a verification profile. For unknown scenarios,
+`pareto_group_covers` returns the complete nondominated frontier without
+assuming a local budget. Give each action one cost per scenario and flatten
+scenario-dependent rows into distinct integer IDs.
+
+## Interactive exploration
+
+```sh
+./maxsat_prover interactive
+# or replay an interactive search:
 ./maxsat_prover interactive < solve.txt
-python3 stitch_certificate.py pre_certificate.jsonl proof_tree.json
-python3 verify_certificate.py proof_tree.json verification_assumptions.json
 ```
 
-Starting `maxsat_prover interactive` overwrites `pre_certificate.jsonl`. The
-test suite and `--help` preserve it. `make certificate`
-also overwrites the assembled certificate and assumption log.
+The session holds only the current, unresolved templates. Start with `add`,
+refine with `addpos` or `empty_divide`, then run `branch` to remove every
+case whose strategy passes the target. Subsequent operations see only the
+remaining cases. This is exploratory: selecting classes or discarding a
+case manually does not certify the full dispatcher.
 
-### How `solve.txt` works
+| Command | Purpose |
+|---|---|
+| `add NAME P N ANY\|SINGLETON` | Start a weighted root template (`a` is short for `ANY`). `SINGLETON` makes the sole negative clause a unit. |
+| `addpos NAME` | Read required literals on the next line, forbidden literals on the line after that. Expose a variable in the first matching tail in each remaining template. |
+| `addlit P N ANY\|SINGLETON` / `sv [MASK]` | Add or enable a neighbour class / select enabled classes by a binary mask in the displayed order. |
+| `branch` / `simple_branch` | Filter using plain assignments and then groups / filter using plain assignments only. |
+| `set TARGET` / `depth N` | Set an exact target (e.g. `sqrt2`, `13803/10000`, or `1.3803`) / bound additional residual branching (`0..3`). |
+| `empty_divide I [CLAUSE]` | Split template `I` (`-1` for all) into empty-tail and nonempty-tail cases. With no clause ID, choose the split minimizing the higher child branching cost. |
+| `target I` / `drop I` | Keep only formula `I` / remove formula `I`. |
+| `print I` / `head N` / `printall` | Print one case with its assignment table and vector / list the first `N` formulas / print all cases. Formula indices start at zero. |
+| `printworst` / `stats` | Print the formula with the largest branching factor / show the minimum and maximum. |
+| `factor` | Read a branching vector on the following line and show its branching factor. |
 
-Each refinement replaces selected unresolved
-templates with their cases. Each search records the strategies that meet the
-target and removes those templates from the set. [`solve.txt`](solve.txt)
+[`solve.txt`](solve.txt) demonstrates the cycle on a `(3,1)` template:
 
-| Lines | Command | What it does |
-| --- | --- | --- |
-| 1 | `set 1.2872` | Set the branching target `q` for strategy search. |
-| 3 | `add x 3 2 a` | Start with three clauses containing `x` and two containing `¬x`, each with an arbitrary tail. `a` is shorthand for `ANY`. |
-| 4–6 | `addpos y` | Expose `y` from a tail in a clause containing `¬x`. |
-| 7 | `branch` | Search for strategies on the remaining templates. Try plain assignment branching first, then grouped branching on the cases still unresolved. |
-| 8–10 | `addpos z` | Expose `z` from a tail in a clause containing `¬x` with the positive literal `y` forbidden. |
-| 12 | `branch` | Search again after exposing `z`. |
-| 13 | `empty_divide -1` | For each remaining template with an arbitrary tail, choose the empty-versus-nonempty split that minimizes the worse child weight. |
-| 14 | `branch` | Search the cases left after the tail split. |
-| 16 | `exit` | End the generator session. |
+```text
+set 1.3803
+depth 0
+add x 3 1 a
+branch
+empty_divide 0 4
+branch
+addpos y
+-x
 
-Each `addpos` command reads two lines after the variable name. The first lists
-required literals and the second lists forbidden literals. `-x` denotes `¬x`,
-so the empty line after the first `-x` means the exposure of `y` has no
-forbidden literals. For each eligible template, the command uses the first
-matching clause and enumerates the allowed degree classes and placements of the
-new variable's occurrences.
+branch
+```
 
-### Quantities used in the search and certificate
+The blank line after `-x` means no forbidden literals. `T4+` after
+`empty_divide 0 4` means nonempty, not true; the split itself does not
+remove any clauses. The manual search checks ordinary assignments and
+can use the visible literals in the rare clause for restricted branches.
+The default exposure classes are `(1,2)`, `(2,1)`, `(2,2)`, `(3,1)` and
+`(1,3)`. They do not change the certified dispatcher's degree list.
 
-| Code term | Meaning |
-| --- | --- |
-| `offset` | Additive contribution to the MAX-SAT optimum for a transition, measured in satisfied clauses. |
-| `decrease` | Reduction in the clause-count parameter `m` of the recursive instance. A clause that becomes empty can contribute to `decrease` with zero `offset`. |
-| `branching_weight` | Weight `W_q(v) = sum(q^(-d) for d in v)` of a vector `v` of accumulated decreases at the fixed target `q`. The target test requires positive decreases and weight at most one. |
-| `branching_factor` | For a progressing branching vector, the value at which its weight is one. |
+To emit a certificate independently of the interactive session:
+
+```sh
+printf '13803/10000 3 2\n' | ./maxsat_prover generate > pre_certificate.jsonl
+python3 stitch_certificate.py pre_certificate.jsonl proof_tree.json
+python3 verify_certificate.py proof_tree.json
+```
+
+`generate` takes `TARGET DEPTH [INSPECTIONS]` (default inspections `0`). It
+writes only JSONL to stdout and returns nonzero with no output if an
+obligation remains unresolved.
 
 ## Verification contract
 
-The verifier reads the root, exact rational `target` and `possible_degrees`
-from the certificate. Each exposure must cover the same set of degree classes,
-in any order. The assembler takes the list from the first logged exposure and
-writes an empty list for certificates without exposures.
+`weighted-maxsat-local-proof-v1` has two all-weighted dispatcher profiles:
+`sqrt2-priority-v1` (no adaptive inspections) and
+`bounded-degree-refinement-v1` (adaptive inspections). The historical
+unweighted format and imports are not supported.
 
-The verifier checks all refinement children, both sides of assignments,
-semantic decompositions for every boundary valuation, clause decreases and
-the final branching weights. Semantic decompositions preserve the provenance
-of nonempty tails. Step 5.1 is expanded into an assignment proof with both
-residual formulas.
+The dispatcher first normalizes, eliminates pure variables and applies
+weighted `(1,1)` resolution to a fixpoint. It then dispatches higher degrees
+using the fixed analytic vectors `(3,2)` and `(4,1)`, before handling `(2,2)`
+and `(2,1)` with a nonunit rare clause, in that order. If only `(2,1)`
+singletons remain, the terminal is weighted edge cover with penalties,
+reducible to maximum weighted matching. This is an analytic terminal of the
+profile, not an implemented matching solver or an instance certificate.
 
-The verifier checks the applicability and claimed branching vector of every
-`lemma2`, `lemma3`, `lemma4` and `double_lemma3` import. It uses the worst
-weight among the applicable branching and reduction outcomes. The import log
-records the formula, vector, path and witness for each import.
+An explicit local variable has no occurrences in opaque tails or outside its
+neighbourhood. Every input clause instance has a stable ID and its own
+positive weight. Exposure keeps existing IDs and weight symbols; new input
+clauses receive fresh IDs, tails and weights. The checker independently
+reconstructs every required placement, rejects missing children, and checks
+strategies for **all** positive weights and tail truth values. Signed
+substitutions cover the required rows exactly or by dominance on the sets of
+satisfied clause IDs. Weighted resolution uses `min(a,b)` for the resolvent
+and `max(a,b)` for the offset. A tail-only clause still counts in `m`.
 
-An accepted certificate certifies the declared local family, conditional on
-the imported mathematical results and the completeness of the declared
-classes for the intended algorithm step. The output lists the root, target,
-classes, strategy and import counts, and maximum certified weight. To check
-another certificate, run:
-
-```sh
-python3 verify_certificate.py local_proof.json local_assumptions.json
-```
-
-Only certificate format `maxsat-local-proof-v2` and explicitly typed tails
-are supported. Regenerate certificates that lack `possible_degrees` or use
-numeric tail shorthands.
-
-## Tests and interactive search
-
-```sh
-make check
-./maxsat_prover --help
-./maxsat_prover interactive
-```
-
-`make check` runs the separate C++ test executable and Python tests in `tests/`.
-`make certificate`
-is the separate full experiment. The interactive interface remains available
-for diagnostics; `help` lists its commands. Set `assumptions off` to exclude
-imported lemmas from search; constructive Step 5.1 remains available. The current
-full scenario needs imported lemmas to resolve all cases.
+`offset` is an objective contribution, `Δm` is a clause-count change, and
+`W_q = Σ q^(-Δm)` is the cost of the recursive leaves. The displayed branching factor is numerical; the search and verifier compare
+`W_q` exactly in `Q` or `Q(√2)`.
+The [historical handoff](docs/weighted-maxsat-handoff.md) documents the
+baseline and the matching reduction. No literature priority is claimed.
