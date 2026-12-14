@@ -62,3 +62,21 @@ check-fold: $(EXE) $(TEST_EXE) $(BINDIR)/fold.json
 	python3 -m unittest discover -s tests -p test_fold_v2.py -v
 
 .PHONY: check-fold
+
+PRIORITY_DIR = $(BINDIR)/priority
+
+certificate-weighted-priority: $(EXE)
+	./$(EXE) generate-v2 --profile weighted-priority-v2 --target 5211/4000 \
+		--policy profiles/weighted_priority.json --out $(PRIORITY_DIR)/proof.jsonl \
+		--unresolved $(PRIORITY_DIR)/open.jsonl
+	python3 verify_certificate_v2.py $(PRIORITY_DIR)/proof.jsonl --profile weighted-priority-v2 \
+		--report $(PRIORITY_DIR)/report.json
+	cp profiles/priority_lemmas.json profiles/weighted_priority.json $(PRIORITY_DIR)/
+
+check-weighted-priority: $(EXE)
+	python3 -m unittest discover -s tests -p test_weighted_priority.py -v
+
+check-weighted-reference: $(EXE)
+	python3 tests/priority_reference.py
+
+.PHONY: certificate-weighted-priority check-weighted-priority check-weighted-reference

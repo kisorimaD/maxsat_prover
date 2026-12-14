@@ -10,7 +10,8 @@ from ..refine import choice_key, expected_children
 from .fold import PROFILE as FOLD_PROFILE, OBJECTIVE, fold, guard_delete
 
 PROFILE = "weighted-compat-v1"
-PROFILES = (PROFILE, FOLD_PROFILE)
+PRIORITY_PROFILE = "weighted-priority-v2"
+PROFILES = (PROFILE, FOLD_PROFILE, PRIORITY_PROFILE)
 STRICT = ((3, 2), (4, 1))
 
 
@@ -212,6 +213,9 @@ class Replay:
 
 def verify(lines, profile=PROFILE):
     records = (json.loads(line, object_pairs_hook=unique_json_object) for line in lines)
+    if profile == PRIORITY_PROFILE:
+        from .weighted_dispatch import verify_priority
+        return verify_priority(next(records, None), records)
     replay = Replay(next(records, None), profile)
     for node in records:
         if not isinstance(node, dict) or not isinstance(node.get("kind"), str):

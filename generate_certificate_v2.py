@@ -1,11 +1,12 @@
 """Run the C++ search, replay its result, then publish it atomically."""
 
 import argparse
+import json
 from pathlib import Path
 import subprocess
 import sys
 
-from verifier.v2 import PROFILE, PROFILES, verify
+from verifier.v2 import PROFILE, PROFILES, PRIORITY_PROFILE, verify
 from verify_certificate_v2 import publish
 
 
@@ -13,6 +14,7 @@ def main():
     parser = argparse.ArgumentParser(prog="maxsat_prover generate-v2", description=__doc__)
     parser.add_argument("--profile", choices=PROFILES, default=PROFILE)
     parser.add_argument("--target", required=True)
+    parser.add_argument("--policy", type=Path)
     parser.add_argument("--depth", type=int, choices=range(4), default=3)
     parser.add_argument("--inspections", type=int, choices=range(4), default=2)
     parser.add_argument("--out", type=Path)
@@ -20,22 +22,47 @@ def main():
     args = parser.parse_args(sys.argv[2:])
     if args.out and args.unresolved and args.out.resolve() == args.unresolved.resolve():
         parser.error("unresolved log must be separate from certificate")
-    batch = subprocess.run([sys.argv[1], "_v2-worker", args.target, str(args.depth),
-                            str(args.inspections), args.profile], capture_output=True)
-    if batch.returncode:
-        if args.unresolved and batch.stderr.startswith(b"{"):
-            publish(args.unresolved, batch.stderr)
-        else:
-            sys.stderr.buffer.write(batch.stderr)
-        print("status=incomplete origin=derived", file=sys.stderr)
-        return 1
-    report, _ = verify(batch.stdout.splitlines(), args.profile)
+    if args.profile == PRIORITY_PROFILE:
+        from priority.generate import generate, POLICY
+        policy = args.policy or POLICY
+        if any(path and path.resolve() == policy.resolve() for path in (args.out, args.unresolved)):
+            parser.error("output must be separate from the policy")
+        rows = list(generate(sys.argv[1], args.target, policy))
+        failures = []
+        for row in rows:
+            if row["kind"] in ("branch", "induction"):
+                bounds = [row["cost"]] if row["kind"] == "branch" else row["checks"]
+                if any(num > den for num, den in bounds):
+                    failures.append(row)
+        if failures:
+            log = "".join(json.dumps(r) + "\n" for r in failures)
+            if args.unresolved:
+                publish(args.unresolved, log.encode())
+            else:
+                sys.stderr.write(log)
+            print(f"status=incomplete origin=derived open={len(failures)}", file=sys.stderr)
+            return 1
+        data = "".join(json.dumps(row, separators=(",", ":")) + "\n" for row in rows).encode()
+    else:
+        if args.policy:
+            parser.error("--policy requires weighted-priority-v2")
+        batch = subprocess.run([sys.argv[1], "_v2-worker", args.target, str(args.depth),
+                                str(args.inspections), args.profile], capture_output=True)
+        if batch.returncode:
+            if args.unresolved and batch.stderr.startswith(b"{"):
+                publish(args.unresolved, batch.stderr)
+            else:
+                sys.stderr.buffer.write(batch.stderr)
+            print("status=incomplete origin=derived", file=sys.stderr)
+            return 1
+        data = batch.stdout
+    report, _ = verify(data.splitlines(), args.profile)
     if args.unresolved:
         publish(args.unresolved, b"")
     if args.out:
-        publish(args.out, batch.stdout)
+        publish(args.out, data)
     else:
-        sys.stdout.buffer.write(batch.stdout)
+        sys.stdout.buffer.write(data)
     print(f'status={report["status"]} origin={report["origin"]} nodes={report["nodes"]}', file=sys.stderr)
     return 0
 
@@ -43,5 +70,5 @@ def main():
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (OSError, ValueError, RecursionError) as error:
+    except (OSError, ValueError, RecursionError, ZeroDivisionError, subprocess.CalledProcessError) as error:
         sys.exit(f"status=incomplete origin=derived error={error}")

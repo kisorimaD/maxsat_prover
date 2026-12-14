@@ -3,7 +3,8 @@
 A strategy generator and independent verifier for **Weighted MaxSAT** with
 arbitrary-width soft clauses and positive binary integer weights. `m` counts
 clause instances, including duplicates. The repository checks the local
-recurrences of a branching algorithm; it is not a WCNF instance solver.
+recurrences of branching algorithms. The priority profile also includes a
+concrete solver for all-soft WCNF inputs.
 
 See the [five-stage development plan](docs/research/research-prover-roadmap.md)
 and the [research notes and proofs](docs/research/README.md).
@@ -11,7 +12,8 @@ and the [research notes and proofs](docs/research/README.md).
 ## Build and run
 
 Requirements: a C++17 compiler, GNU Make 4.3 or later, Boost headers (Multiprecision and Rational), and
-Python 3 (standard library only).
+Python 3. Certificate generation and replay use the standard library.
+The concrete singleton terminal and its tests also require NetworkX.
 
 ```sh
 make check        # C++ and Python tests
@@ -115,6 +117,67 @@ python3 verify_fold.py --two-tails "$work/rule.json"
 The output records the weight comparison, replacement clauses, reward
 offset and four recovery assignments in false-tail mask order. This
 concrete experiment is separate from the symbolic dispatcher profile.
+
+## Stage 3 weighted priority certificate
+
+`weighted-priority-v2` checks the base policy without optional folds at
+`q = 5211/4000 = 1.30275`. All clause weights are positive integers.
+The objective is minimum unsatisfied weight.
+
+```sh
+make certificate-weighted-priority
+make check-weighted-priority
+python3 verify_certificate_v2.py obj/priority/proof.jsonl --profile weighted-priority-v2
+```
+
+The Make target runs the following generator, verifies the stream again
+and saves the report, policy and lemma registry beside the certificate.
+
+```sh
+./maxsat_prover generate-v2 --profile weighted-priority-v2 --target 5211/4000 \
+    --policy profiles/weighted_priority.json --out obj/priority/proof.jsonl \
+    --unresolved obj/priority/open.jsonl
+```
+
+The expected result is **conditional** with zero open cases, 726 nodes
+and 667 branch cases across 14 families. The tightest branch is
+`singleton-branch/5/1/binary=0` with cost about 0.99999631618.
+The bound `O*(1.30275^m)` relies on the structural statements in
+[the registry](profiles/priority_lemmas.json). Section references point to
+[the priority analysis](docs/research/research-weighted-priority.md).
+The checker trusts these statements about local structure, cleanup and
+polynomial algorithms. It checks their numerical consequences with exact
+fractions. The report lists each assumption and the decisions that use it.
+
+The ordered stream starts with the fixed policy and bases in the order
+`q,A,B,C,U,V`. C++ enumerates signed pair patterns, erased supports and
+local widths. Python independently reconstructs the support histograms
+and checks terminal and induction inequalities. Each decision records
+positive tests and preceding exclusions prefixed with `!`. Both children
+share the parent observations. In a branch record, `forest` contains the
+number of erased slots, fully erased triples and fours, live resolutions
+of triples and fours, and slots shared by multiple erased variables.
+The verifier checks the worst permitted allocation, including the unit
+budget and the switch to low degree. Drop 9 represents all drops from 9
+onwards, with a checked base and monotone ratio.
+
+The numerical [regression table](tests/fixtures/priority/reference.json)
+maps all 78 research constraints to proof nodes. Tests generate the
+certificate in a temporary project without this table or the research
+checkout. With a neighbouring checkout at `weighted_maxsat_np/`, run
+`make check-weighted-reference` for differential tests.
+
+```sh
+python3 -m priority.solve tests/fixtures/priority/five-0.wcnf --witness \
+    --trace obj/five-0.jsonl
+```
+
+Each data line gives a weight followed by signed literals and a final zero.
+All clauses are soft. The witness lists true variable IDs. The solver
+recovers an optimum by repeated restrictions and reverses the initial
+cleanup. Trace mode replays cleanup offsets, local assignments, autarky
+partners and the final injection. Concrete cleanup rejects opaque tails.
+The proof handles unknown tails through bounds on possible mergers.
 
 ## Interactive exploration
 

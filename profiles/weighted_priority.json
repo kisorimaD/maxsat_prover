@@ -1,0 +1,26 @@
+{
+  "profile": "weighted-priority-v2",
+  "objective": "minimize-penalty",
+  "fold": false,
+  "nodes": [
+    ["root", "formula", "m<=6", "only", "tiny", "connected"],
+    ["connected", "formula", "components>1", "all", "split", "pair"],
+    ["pair", "pairs", "union<=4", "first", "pair-reduce", "big"],
+    ["big", "centres", "degree>=6", "max-degree", "large", "five"],
+    ["five", "centres", "degree=5", "non-singleton-first", "five-kind", "rare"],
+    ["five-kind", "selected", "rare-nonunit", "first-other", "five-rare", "guard"],
+    ["guard", "occurrences", "all-guarded", "first", "guard-delete", "five-sign"],
+    ["five-sign", "selected", "rare-unit", "only", "five-singleton", "five-32"],
+    ["rare", "centres", "degree=4&rare-nonunit", "first-other", "four-rare", "cubic"],
+    ["cubic", "component", "no-fours", "only", "active", "regular"],
+    ["active", "centres", "non-singleton", "unit-free-then-redirect-once", "cubic-branch", "cover"],
+    ["regular", "component", "no-threes", "only", "balanced", "mixed-22"],
+    ["balanced", "centres", "signs=2,2", "first", "wide", "cover"],
+    ["wide", "centres", "signs=2,2&width!=2", "first", "regular-22", "contact"],
+    ["contact", "centres", "signs=2,2&touch-singleton", "first", "regular-contact", "binary"],
+    ["mixed-22", "signed-centres", "signs=2,2&touch-three", "max-hits-on-side", "port", "mixed-contact"],
+    ["port", "selected", "hits=2&boundary<=1", "only", "one-port", "mixed-balanced"],
+    ["mixed-contact", "centres", "signs=2,2&binary-singleton", "first", "balanced-contact", "mixed-singleton"],
+    ["mixed-singleton", "contacts", "four-singleton&three", "min-shared-then-literals", "singleton-branch", "impossible"]
+  ]
+}
