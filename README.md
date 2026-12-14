@@ -10,7 +10,7 @@ and the [research notes and proofs](docs/research/README.md).
 
 ## Build and run
 
-Requirements: a C++17 compiler, GNU Make, Boost headers (Multiprecision and Rational), and
+Requirements: a C++17 compiler, GNU Make 4.3 or later, Boost headers (Multiprecision and Rational), and
 Python 3 (standard library only).
 
 ```sh
@@ -65,6 +65,56 @@ can be used in a verification profile. For unknown scenarios,
 `pareto_group_covers` returns the complete nondominated frontier without
 assuming a local budget. Give each action one cost per scenario and flatten
 scenario-dependent rows into distinct integer IDs.
+
+## Stage 2 local rewrites
+
+```sh
+make check-fold
+work=$(mktemp -d)
+./maxsat_prover generate-v2 --profile weighted-fold-v2 --target 13803/10000 \
+    --out "$work/fold.jsonl"
+python3 verify_certificate_v2.py "$work/fold.jsonl" --profile weighted-fold-v2 \
+    --report "$work/report.json"
+```
+
+The build synthesizes `obj/fold.json` and compiles the 99 strict reductions
+into the generator. To export and audit the catalog separately, run
+`python3 fold_synth.py --out catalog.json` and `python3 verify_fold.py catalog.json`.
+The checker reconstructs all 228 canonical adjacent pairs of degrees 3–5.
+It checks equivalence by expanding each output group into choices of
+original positions. A separate lower bound counts distinct nonempty
+cofactors to certify the minimum length in the
+[single-use tail model](docs/research/research-weighted-fold.md).
+
+The new profile maximizes reward. A fold stores the internal variables,
+fresh signed selector heads and original clause IDs. The verifier derives
+the merged weights, reward offset and normalized child from the parent.
+It needs no catalog at replay time. The C++ API in `include/block.h`
+enumerates candidates on normalized formulas. Explicit variables must be
+fully exposed. Opaque tails may overlap. Keep the chosen block to recover
+the best assignment to both eliminated variables with `restore_fold`.
+A guard deletion removes one occurrence of the guard literal. The rank
+is the pair of clause and occurrence counts. Both accelerations must
+decrease rank without increasing the measure. The original matching
+dependency still applies to the dispatcher.
+
+For a separate [concrete two-tail experiment](docs/research/research-weighted-two-tails.md),
+supply a local block with two distinct opaque tail IDs. Each head lists
+signed internal variables. Enumeration is exponential in their number.
+
+```sh
+cat > "$work/block.json" <<'JSON'
+[{"head":[1],"weight":2,"tails":[1]},
+ {"head":[1],"weight":3,"tails":[2]},
+ {"head":[-1],"weight":4,"tails":[]}]
+JSON
+python3 fold_synth.py --two-tails "$work/block.json" --out "$work/rule.json"
+python3 verify_fold.py --two-tails "$work/rule.json"
+```
+
+The output records the weight comparison, replacement clauses, reward
+offset and four recovery assignments in false-tail mask order. This
+concrete experiment is separate from the symbolic dispatcher profile.
 
 ## Interactive exploration
 

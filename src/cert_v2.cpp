@@ -20,6 +20,7 @@ class Writer {
     Id last = 0;
     Rational q;
     unsigned open = 0;
+    bool folds;
 
     Id strategy(const Proof &proof)
     {
@@ -31,6 +32,26 @@ class Writer {
         nodes << ",\"cost\":";
         fraction(nodes, cost);
         if (proof.pivot) nodes << ",\"pivot\":" << proof.pivot;
+        if (proof.fold)
+        {
+            const auto &fold = *proof.fold;
+            nodes << ",\"internal\":[" << fold.block.x << ',' << fold.block.y << "],\"groups\":[";
+            for (std::size_t i = 0; i < fold.groups.size(); ++i)
+            {
+                if (i) nodes << ',';
+                nodes << "{\"head\":";
+                json::integers(nodes, fold.groups[i].head);
+                nodes << ",\"ids\":";
+                json::integers(nodes, fold.groups[i].ids);
+                nodes << '}';
+            }
+            nodes << ']';
+        }
+        if (proof.guard)
+        {
+            auto [x, y, id] = *proof.guard;
+            nodes << ",\"guard\":[" << x << ',' << y << ',' << id << ']';
+        }
         if (proof.kind == "cover")
         {
             nodes << ",\"variables\":";
@@ -102,12 +123,15 @@ class Writer {
     }
 
 public:
-    explicit Writer(const Target &target) : q(target.numerator, target.denominator) {}
+    Writer(const Target &target, bool folds) : q(target.numerator, target.denominator), folds(folds) {}
 
     int run(const Target &target, unsigned depth, unsigned inspections)
     {
-        nodes << "{\"kind\":\"header\",\"format\":\"local-proof-v2\",\"profile\":\"weighted-compat-v1\","
-                 "\"bases\":{\"q\":";
+        nodes << "{\"kind\":\"header\",\"format\":\"local-proof-v2\",";
+        if (folds)
+            nodes << "\"profile\":\"weighted-fold-v2\",\"objective\":\"maximize-reward\",";
+        else nodes << "\"profile\":\"weighted-compat-v1\",";
+        nodes << "\"bases\":{\"q\":";
         fraction(nodes, q);
         nodes << "},\"features\":[\"m\"],\"origin\":\"derived\",\"depth\":" << depth
               << ",\"inspections\":" << inspections << "}\n";
@@ -130,7 +154,7 @@ public:
         }
         root << "],\"cases\":[";
         std::ostringstream stats;
-        auto audit = audit_balanced(target, inspections, depth, stats);
+        auto audit = audit_balanced(target, inspections, depth, stats, folds);
         std::vector<TailChoice> path;
         auto balanced = coverage(audit.coverage, path);
         root << "{\"family\":\"balanced22\",\"child\":" << balanced << '}';
@@ -138,7 +162,7 @@ public:
         {
             if (item.balanced) continue;
             const CostTable costs(target, item.formula.clauses.size());
-            auto proof = search(item, costs, depth);
+            auto proof = search(item, costs, depth, folds);
             std::ostringstream key;
             key << "{\"family\":\"minority21\",\"neighbor_positive\":" << item.neighbor_positive
                 << ",\"placements\":";
@@ -176,14 +200,17 @@ int generate_v2(int argc, const char *argv[])
         execvp("python3", const_cast<char **>(args.data()));
         throw std::runtime_error("cannot start python3");
     }
-    if (argc != 5) throw std::invalid_argument("invalid v2 worker arguments");
+    if (argc != 6) throw std::invalid_argument("invalid v2 worker arguments");
     auto target = parse_target(argv[2]);
     if (target.sqrt2) throw std::invalid_argument("v2 requires a rational target");
     target.use_measure = true;
+    bool folds = std::string(argv[5]) == "weighted-fold-v2";
+    if (!folds && std::string(argv[5]) != "weighted-compat-v1")
+        throw std::invalid_argument("unknown profile");
     auto count = [](const std::string &s) {
         if (s.size() != 1 || s[0] < '0' || s[0] > '3') throw std::invalid_argument("expected 0..3");
         return unsigned(s[0] - '0');
     };
-    return Writer(target).run(target, count(argv[3]), count(argv[4]));
+    return Writer(target, folds).run(target, count(argv[3]), count(argv[4]));
 }
 } // namespace weighted

@@ -1,4 +1,4 @@
-"""Strict graph reader and independent replay of weighted-compat-v1."""
+"""Strict graph reader and independent replay of weighted dispatcher profiles."""
 
 from collections import Counter
 from fractions import Fraction
@@ -7,8 +7,10 @@ import json
 from ..check import WeightedChecker, cases, unique_json_object
 from ..formula import is_id, parse_formula, parse_weight, require_fields
 from ..refine import choice_key, expected_children
+from .fold import PROFILE as FOLD_PROFILE, OBJECTIVE, fold, guard_delete
 
 PROFILE = "weighted-compat-v1"
+PROFILES = (PROFILE, FOLD_PROFILE)
 STRICT = ((3, 2), (4, 1))
 
 
@@ -32,9 +34,12 @@ def rank(formula):
 class Replay:
     def __init__(self, header, profile):
         require_fields(header, {"kind", "format", "profile", "bases", "features", "origin",
-                                "depth", "inspections"}, "header")
+                                "depth", "inspections"} | ({"objective"} if profile == FOLD_PROFILE else set()),
+                       "header")
+        if profile == FOLD_PROFILE and header["objective"] != OBJECTIVE:
+            raise ValueError("wrong reward convention")
         if (header["kind"] != "header" or header["format"] != "local-proof-v2"
-                or header["profile"] != profile or profile != PROFILE
+                or header["profile"] != profile or profile not in PROFILES
                 or header["features"] != ["m"] or header["origin"] != "derived"):
             raise ValueError("unsupported header")
         require_fields(header["bases"], {"q"}, "bases")
@@ -75,7 +80,11 @@ class Replay:
             budget -= 1
             if budget < 0:
                 raise ValueError("branch depth exceeded")
-        if kind == "cover":
+        if kind == "fold" and self.header["profile"] == FOLD_PROFILE:
+            fields.update(("internal", "groups", "alternatives"))
+        elif kind == "guard_delete" and self.header["profile"] == FOLD_PROFILE:
+            fields.update(("guard", "alternatives"))
+        elif kind == "cover":
             fields.update(("variables", "alternatives"))
         elif kind in ("branch", "minority", "resolve11", "pure"):
             fields.update(("pivot", "alternatives"))
@@ -97,14 +106,20 @@ class Replay:
             for alt in alts:
                 require_fields(alt, {"child", "powers", "offset"} |
                                ({"rows"} if kind == "cover" else set()), "alternative")
-            steps = WeightedChecker.transitions(kind, node, formula)
+            if kind == "fold":
+                steps = [fold(formula, node["internal"], node["groups"])]
+            elif kind == "guard_delete":
+                steps = [guard_delete(formula, node["guard"])]
+            else:
+                steps = WeightedChecker.transitions(kind, node, formula)
             if len(steps) != len(alts):
                 raise ValueError("incomplete alternatives")
             cost = Fraction(0)
             for alt, (child, offset) in zip(alts, steps):
                 if parse_weight(alt["offset"]) != offset:
                     raise ValueError(f"wrong offset at {ref}")
-                if kind in ("normalize", "pure", "resolve11") and rank(child) >= rank(formula):
+                if (kind in ("normalize", "pure", "resolve11", "fold", "guard_delete")
+                        and rank(child) >= rank(formula)):
                     raise ValueError("nondecreasing rewrite")
                 delta = len(child.clauses) - len(formula.clauses)
                 if alt["powers"] != [delta] or type(alt["powers"][0]) is not int:
@@ -180,7 +195,9 @@ class Replay:
         if len(self.used) != len(self.nodes):
             raise ValueError("unreachable node")
         worst = max(self.costs.values())
-        return dict(profile=PROFILE, origin="derived", status="conditional", q=pair(self.q),
+        return dict(profile=self.header["profile"], origin="derived", status="conditional", q=pair(self.q),
+                    rewrites=dict(Counter(n["kind"] for n in self.nodes.values()
+                                          if n["kind"] in ("fold", "guard_delete"))),
                     nodes=len(self.nodes), inspections=self.inspections, open=0,
                     parameters={k: self.header[k] for k in ("depth", "inspections")},
                     families=dict(Counter(k[0] for k in self.costs)), maximum=pair(worst),

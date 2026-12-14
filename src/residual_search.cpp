@@ -127,6 +127,7 @@ class Search {
     const CostTable &costs;
     bool try_tail_subsets;
     bool grouped;
+    bool folds;
 
     static Proof node(const char *kind, const Formula &formula, int pivot = 0)
     {
@@ -187,11 +188,36 @@ class Search {
         }
     }
 
+    std::optional<Proof> accelerate(const Formula &formula, unsigned depth) const
+    {
+        if (!folds) return std::nullopt;
+        // q > 1, so comparing m is equivalent to comparing q^m.
+        auto measure = [](const Formula &f) { return Rational(f.clauses.size()); };
+        for (auto &fold : fold_candidates(formula))
+        {
+            auto step = apply_fold(formula, fold);
+            if (!admissible(formula, step, measure)) continue;
+            auto proof = reduction("fold", formula, 0, std::move(step), depth);
+            proof.fold = std::make_shared<Fold>(std::move(fold));
+            return proof;
+        }
+        for (auto guard : guard_candidates(formula))
+        {
+            auto step = guard_delete(formula, guard);
+            if (!admissible(formula, step, measure)) continue;
+            auto proof = reduction("guard_delete", formula, 0, std::move(step), depth);
+            proof.guard = guard;
+            return proof;
+        }
+        return std::nullopt;
+    }
+
     Proof continue_on(const Formula &formula, unsigned depth, bool root = false) const
     {
         if (auto reduced = reduce_first(formula))
             return reduction(reduced->rule, formula, reduced->pivot, std::move(reduced->step), depth);
 
+        if (auto fast = accelerate(formula, depth)) return std::move(*fast);
         Proof best = node("call", formula);
         if (!depth) return best;
         const auto m = formula.clauses.size();
@@ -218,8 +244,9 @@ class Search {
     }
 
 public:
-    explicit Search(const CostTable &costs, bool try_tail_subsets = false, bool grouped = true)
-        : costs(costs), try_tail_subsets(try_tail_subsets), grouped(grouped) {}
+    explicit Search(const CostTable &costs, bool try_tail_subsets = false, bool grouped = true,
+                    bool folds = false)
+        : costs(costs), try_tail_subsets(try_tail_subsets), grouped(grouped), folds(folds) {}
 
     Proof run(const Formula &formula, Proof best, unsigned depth) const
     {
@@ -259,6 +286,12 @@ public:
     Proof run(const TemplateCase &item, unsigned depth) const
     {
         const auto &formula = item.formula;
+        if (auto fast = accelerate(formula, depth))
+        {
+            // A guard alone proves rank progress, but the dispatcher also
+            // requires progress in m at every induction call.
+            if (costs.accepts(branching_vector(*fast))) return std::move(*fast);
+        }
         return run(formula, branching(formula, 1, item.balanced ? nullptr : &formula.clauses.at(2), depth), depth);
     }
 
@@ -280,9 +313,9 @@ public:
 };
 } // namespace
 
-Proof search(const TemplateCase &item, const CostTable &costs, unsigned depth)
+Proof search(const TemplateCase &item, const CostTable &costs, unsigned depth, bool folds)
 {
-    return Search(costs).run(item, depth);
+    return Search(costs, false, true, folds).run(item, depth);
 }
 Proof search(const Formula &formula, const CostTable &costs, unsigned depth, bool grouped)
 {

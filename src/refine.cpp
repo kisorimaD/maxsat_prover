@@ -58,6 +58,7 @@ struct Witness {
 class Audit {
     const Target &target;
     unsigned inspections, depth;
+    bool folds;
     std::vector<Count> levels;
     std::map<WitnessKey, Witness> unresolved;
     unsigned max_branch_depth = 0;
@@ -67,7 +68,7 @@ class Audit {
         BalancedCoverage result;
         ++levels[level].visited;
         const CostTable costs(target, formula.clauses.size());
-        auto proof = search({true, 0, {}, formula}, costs, depth);
+        auto proof = search({true, 0, {}, formula}, costs, depth, folds);
         if (costs.accepts(branching_vector(proof)))
         {
             ++levels[level].covered;
@@ -98,8 +99,8 @@ class Audit {
     }
 
 public:
-    Audit(const Target &target, unsigned inspections, unsigned depth)
-        : target(target), inspections(inspections), depth(depth), levels(inspections + 1) {}
+    Audit(const Target &target, unsigned inspections, unsigned depth, bool folds)
+        : target(target), inspections(inspections), depth(depth), folds(folds), levels(inspections + 1) {}
 
     BalancedAudit run(std::ostream &report)
     {
@@ -136,9 +137,9 @@ public:
 } // namespace
 
 BalancedAudit audit_balanced(const Target &target, unsigned inspections, unsigned depth,
-                             std::ostream &report)
+                             std::ostream &report, bool folds)
 {
-    return Audit(target, inspections, depth).run(report);
+    return Audit(target, inspections, depth, folds).run(report);
 }
 
 } // namespace weighted

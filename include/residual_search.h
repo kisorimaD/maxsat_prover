@@ -1,6 +1,6 @@
 #pragma once
 
-#include "measure.h"
+#include "block.h"
 
 #include <memory>
 #include <string>
@@ -43,10 +43,12 @@ struct Proof {
     int pivot = 0;
     std::vector<int> variables; // only for a cover
     std::vector<Alternative> alternatives;
+    std::shared_ptr<const Fold> fold;
+    std::optional<Guard> guard;
 };
 
 // Search the declared template; the explicit baseline remains a candidate.
-Proof search(const TemplateCase &item, const CostTable &costs, unsigned depth);
+Proof search(const TemplateCase &item, const CostTable &costs, unsigned depth, bool folds = false);
 Proof search(const Formula &formula, const CostTable &costs, unsigned depth, bool grouped = true);
 // Among possible shape splits, retain the one with least worst child cost.
 std::optional<TailSplit> empty_divide(const Formula &formula, const CostTable &costs,

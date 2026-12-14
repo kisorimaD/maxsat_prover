@@ -18,5 +18,5 @@ struct BalancedAudit {
     unsigned unresolved;
 };
 BalancedAudit audit_balanced(const Target &target, unsigned inspections, unsigned depth,
-                             std::ostream &report);
+                             std::ostream &report, bool folds = false);
 }

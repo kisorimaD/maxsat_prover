@@ -5,13 +5,13 @@ from pathlib import Path
 import subprocess
 import sys
 
-from verifier.v2 import PROFILE, verify
+from verifier.v2 import PROFILE, PROFILES, verify
 from verify_certificate_v2 import publish
 
 
 def main():
     parser = argparse.ArgumentParser(prog="maxsat_prover generate-v2", description=__doc__)
-    parser.add_argument("--profile", choices=[PROFILE], default=PROFILE)
+    parser.add_argument("--profile", choices=PROFILES, default=PROFILE)
     parser.add_argument("--target", required=True)
     parser.add_argument("--depth", type=int, choices=range(4), default=3)
     parser.add_argument("--inspections", type=int, choices=range(4), default=2)
@@ -21,7 +21,7 @@ def main():
     if args.out and args.unresolved and args.out.resolve() == args.unresolved.resolve():
         parser.error("unresolved log must be separate from certificate")
     batch = subprocess.run([sys.argv[1], "_v2-worker", args.target, str(args.depth),
-                            str(args.inspections)], capture_output=True)
+                            str(args.inspections), args.profile], capture_output=True)
     if batch.returncode:
         if args.unresolved and batch.stderr.startswith(b"{"):
             publish(args.unresolved, batch.stderr)

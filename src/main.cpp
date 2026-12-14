@@ -10,7 +10,7 @@ void print_help()
 {
     std::cout << "Usage: ./maxsat_prover interactive\n"
                  "       ./maxsat_prover generate  # read TARGET DEPTH [INSPECTIONS]\n"
-                 "       ./maxsat_prover generate-v2 --profile weighted-compat-v1 --target Q [--out FILE] [--unresolved FILE]\n"
+                 "       ./maxsat_prover generate-v2 --profile weighted-compat-v1|weighted-fold-v2 --target Q [--out FILE] [--unresolved FILE]\n"
                  "Run the interactive search. Type help to list its commands.\n"
                  "Run make check for tests.\n";
 }

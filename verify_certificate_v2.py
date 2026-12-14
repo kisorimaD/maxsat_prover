@@ -9,7 +9,7 @@ import sys
 import tempfile
 import time
 
-from verifier.v2 import PROFILE, verify
+from verifier.v2 import PROFILE, PROFILES, verify
 
 
 def publish(path, data):
@@ -26,7 +26,7 @@ def publish(path, data):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("certificate", type=Path)
-    parser.add_argument("--profile", default=PROFILE, choices=[PROFILE])
+    parser.add_argument("--profile", default=PROFILE, choices=PROFILES)
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
     if args.report and args.report.resolve() == args.certificate.resolve():

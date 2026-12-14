@@ -32,7 +32,7 @@ $(BINDIR):
 clean:
 	rm -rf $(BINDIR) $(EXE)
 
-check: $(EXE) $(TEST_EXE)
+check: $(EXE) $(TEST_EXE) $(BINDIR)/fold.json
 	./$(TEST_EXE)
 	python3 -m unittest discover -s tests -v
 
@@ -49,3 +49,16 @@ check-v2: $(EXE) $(TEST_EXE)
 	python3 -m unittest discover -s tests -p test_v2.py -v
 
 .PHONY: check-v2
+
+$(BINDIR)/fold.inc $(BINDIR)/fold.json &: fold_synth.py | $(BINDIR)
+	python3 fold_synth.py --out $(BINDIR)/fold.json --cpp $(BINDIR)/fold.inc
+
+$(BINDIR)/reductions.o: $(BINDIR)/fold.inc
+$(BINDIR)/reductions.o: CXXFLAGS += -I$(BINDIR)
+
+check-fold: $(EXE) $(TEST_EXE) $(BINDIR)/fold.json
+	python3 verify_fold.py $(BINDIR)/fold.json
+	./$(TEST_EXE)
+	python3 -m unittest discover -s tests -p test_fold_v2.py -v
+
+.PHONY: check-fold

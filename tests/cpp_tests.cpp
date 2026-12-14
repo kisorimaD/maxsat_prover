@@ -1,3 +1,4 @@
+#include "fold_tests.h"
 #include "cnf.h"
 #include "group_cover.h"
 #include "residual_search.h"
@@ -203,8 +204,10 @@ void test_scenarios()
 }
 } // namespace
 
-int main()
+int main(int argc, char **argv)
 {
+    if (argc == 2 && string(argv[1]) == "--fold") { fold_tests::catalog(); return 0; }
+    fold_tests::reductions();
     test_weighted_cnf();
     test_expose_nonempty_tail();
     test_group_cover();
