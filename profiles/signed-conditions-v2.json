@@ -1,0 +1,6 @@
+{
+  "profile": "signed-conditions-v2",
+  "objective": "maximize-signed-reward",
+  "policy": ["negate-and-with-shift", "pay-or-refuse", "common-minority", "minimum-degree", "residual-cover"],
+  "lemmas": ["signed-structure-v1", "independent-skip-v1", "matching-v1"]
+}

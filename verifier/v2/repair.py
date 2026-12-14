@@ -94,25 +94,29 @@ def structural(pos, neg, beta):
     return count, maximum
 
 
-def coupled(actions, beta, mu):
+def coupled(actions, beta, mu, *, manual=True):
     """Indices 1..6 name two disjoint triples, 7 the consequence.
     A strong witness avoids both C variables and its own head. Each
     branch uses at most one such pair. The consequence cannot equal
     either C (tautology). All other identifications restrict the row
     universe and preserve the distinct pins and free endpoints per branch.
     """
-    expected = [
-        [[2], [[8, 9]]],
-        [[3], [[10, 11]]],
-        [[1, 5], [[12, 13]]],
-        [[1, 6], [[14, 15]]],
-        [[1, 4, 7], []],
-    ]
-    check(
-        actions == expected
-        and all(type(x) is int for pins, pairs in actions for row in [pins, *pairs] for x in row),
-        "manual coupled rule",
-    )
+    if manual:
+        check(actions==[[[2],[[8,9]]],[[3],[[10,11]]],[[1,5],[[12,13]]],
+                        [[1,6],[[14,15]]],[[1,4,7],[]]], "manual coupled rule")
+    check(type(actions) is list and actions, "empty coupled cover")
+    for action in actions:
+        check(type(action) is list and len(action)==2, "coupled action")
+        pins, pairs = action
+        check(type(pins) is list and 1<=len(pins)<=3 and
+              all(type(x) is int and 1<=x<=7 for x in pins) and len(set(pins))==len(pins),
+              "coupled pins")
+        check(7 not in pins or set(pins)<={1,4,7}, "consequence aliases a head")
+        check(type(pairs) is list and len(pairs)<=1, "coupled pairs")
+        if pairs:
+            check(type(pairs[0]) is list and all(type(x) is int for x in pairs[0])
+                  and any(pairs[0]==[8+2*j,9+2*j] and set(pins)<={1,4,h}
+                          for j,h in enumerate((2,3,5,6))), "witness aliases a pin")
     total = sum(beta ** len(pins) * mu ** len(pairs) for pins, pairs in actions)
     check(total <= 1, "coupled budget")
     requirements = [

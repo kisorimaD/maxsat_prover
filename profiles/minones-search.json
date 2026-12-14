@@ -1,0 +1,13 @@
+{
+  "profile": "minones-v2",
+  "operations": ["pin_one", "pin_zero", "mark_pair", "reject"],
+  "priority": ["marked-2", "marked-1", "overlap", "trigger", "classify", "coupled", "repair"],
+  "cases": {
+    "marked-1": [[[1,2,3]], [[1,4]]],
+    "marked-2": [[[1,2,3]], [[1,4],[2,5]]],
+    "overlap-1": [[[1,2,3],[1,4,5]], []],
+    "overlap-2": [[[1,2,3],[1,2,4]], []],
+    "trigger-free": [[[1,2]], []],
+    "trigger-marked": [[[1,2]], [[1,3]]]
+  }
+}

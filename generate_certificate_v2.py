@@ -1,12 +1,13 @@
 """Run the C++ search, replay its result, then publish it atomically."""
 
 import argparse
+from fractions import Fraction
 import json
 from pathlib import Path
 import subprocess
 import sys
 
-from verifier.v2 import PROFILE, PROFILES, PRIORITY_PROFILE, MINONES_PROFILE, verify
+from verifier.v2 import PROFILE, PROFILES, PRIORITY_PROFILE, MINONES_PROFILE, SIGNED_PROFILE, COMPONENTS_PROFILE, verify
 from verify_certificate_v2 import publish
 
 
@@ -14,6 +15,7 @@ def main():
     parser = argparse.ArgumentParser(prog="maxsat_prover generate-v2", description=__doc__)
     parser.add_argument("--profile", choices=PROFILES, default=PROFILE)
     parser.add_argument("--target", required=True)
+    parser.add_argument("--tau", type=Fraction)
     parser.add_argument("--policy", type=Path)
     parser.add_argument("--depth", type=int, choices=range(4), default=3)
     parser.add_argument("--inspections", type=int, choices=range(4), default=2)
@@ -28,7 +30,25 @@ def main():
             parser.error("--terminal-out requires minones-v2")
         if any(path and path.resolve() == args.terminal_out.resolve() for path in (args.out, args.unresolved)):
             parser.error("terminal must have its own path")
-    if args.profile in (PRIORITY_PROFILE, MINONES_PROFILE):
+    if args.tau is not None and args.profile!=SIGNED_PROFILE:
+        parser.error("--tau requires signed-conditions-v2")
+    if args.profile in (SIGNED_PROFILE, COMPONENTS_PROFILE):
+        from search.driver import experiment, stream
+        if args.policy:
+            parser.error("this experiment uses a fixed policy")
+        if args.profile==SIGNED_PROFILE:
+            from search.signed import generate
+            if args.tau is not None and args.tau<=0:
+                parser.error("tau must be positive")
+            proof=generate(args.tau or Fraction(3))
+            proof["graph"]["q"]=str(Fraction(args.target))
+        else:
+            if Fraction(args.target)!=Fraction("2.308"):
+                parser.error("component target must be 2.308")
+            from search.components import generate
+            proof=generate()
+        data=stream(experiment(args.profile, proof))
+    elif args.profile in (PRIORITY_PROFILE, MINONES_PROFILE):
         if args.profile == MINONES_PROFILE:
             from minones.generate import generate, PROFILE as POLICY
         else:

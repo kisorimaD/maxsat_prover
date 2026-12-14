@@ -435,6 +435,7 @@ def verify_priority(header, records):
         same(read("induction"), item, f"induction {name}")
         check(all(value <= 1 for value in values), f"induction bound {name}")
 
+    powers = {}
     costs, families, uses = {}, Counter(), {key: set() for key in lemmas}
     for action, path in paths:
         decision = "decision/" + path[-1]
@@ -467,15 +468,24 @@ def verify_priority(header, records):
                 raise ValueError(f"line {number} {location}: {exc}") from exc
             families[f] += 1
             costs[location] = total
+            powers[location] = [e["powers"] for e in node["effects"]]
             uses["forest"].add(decision)
             dependency = ("large" if high else "redirect" if f.startswith("cubic")
                           else "regular" if f.startswith("regular") else "singleton"
                           if f == "singleton-branch" else "contacts")
             uses[dependency].add(decision)
-    same(read("root"), {"kind": "root", "child": "root"}, "missing dispatcher root")
+    tail = next(records,None)
+    extras = {}
+    if isinstance(tail,dict) and tail.get("kind")=="dual":
+        from .tangent import verify_dual
+        extras["dual"]=verify_dual(tail,bases,powers)
+        number+=1
+        tail=next(records,None)
+    number+=1
+    same(tail, {"kind": "root", "child": "root"}, "missing dispatcher root")
     check(not any(True for _ in records), "trailing data")
     maximum = max(costs.values())
-    return dict(profile=PROFILE, origin="derived", status="conditional", open=0, nodes=number-2,
+    return dict(**extras, profile=PROFILE, origin="derived", status="conditional", open=0, nodes=number-2,
                 q=pair(bases[0]), bases=header["bases"], families=dict(families), maximum=pair(maximum),
                 tightest=[k for k, v in costs.items() if v == maximum], policy_sha256=POLICY_HASH,
                 lemmas_sha256=hashlib.sha256(lemma_data).hexdigest(), optional_folds=False,

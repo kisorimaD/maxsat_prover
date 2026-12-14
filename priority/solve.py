@@ -184,7 +184,8 @@ def cover(penalties, edges):
 
 
 class Solver:
-    def __init__(self, trace=None):
+    def __init__(self, trace=None, *, probe=False):
+        self.probe=probe
         self.graph = {name: (predicate, yes, no)
                       for name, scope, predicate, tie, yes, no in json.loads(POLICY.read_text())["nodes"]}
         self.trace = trace
@@ -342,8 +343,22 @@ class Solver:
             return branch("mixed-contact" if node == "balanced-contact" else node, x)
         raise ValueError("uncovered component")
 
+    def best_branch(self, f, name, children):
+        """Keep the certified split unless both assignments strictly improve its sum."""
+        best=sum(mass(g) for _,g in children)
+        for v in fields(f)[1]:
+            trial=[self.clean(restrict(f,[x])) for x in (v,-v)]
+            if any(len(g)>=len(f) for _,g in trial):
+                continue
+            cost=sum(mass(g) for _,g in trial)
+            if cost<best:
+                best,name,children=cost,f"probe/{v}",trial
+        return name,children
+
     def visit(self, f):
         name, children = self.step(f)
+        if self.probe and name != "split" and len(children)==2:
+            name, children = self.best_branch(f,name,children)
         if self.trace:
             print(json.dumps(dict(rule=name, features=features(f), children=[features(g) for _, g in children])),
                   file=self.trace)
@@ -408,6 +423,7 @@ def read_wcnf(path):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input")
+    parser.add_argument("--probe", action="store_true")
     parser.add_argument("--witness", action="store_true")
     parser.add_argument("--trace", type=Path)
     args = parser.parse_args()
@@ -415,7 +431,7 @@ if __name__ == "__main__":
         sys.set_int_max_str_digits(0)
     rows = read_wcnf(args.input)
     sys.setrecursionlimit(max(1000, 32*len(rows)+300))
-    with Solver(args.trace.open("w") if args.trace else None) as solver:
+    with Solver(args.trace.open("w") if args.trace else None, probe=args.probe) as solver:
         if args.witness:
             penalty, true = solver.assignment(rows)
             print(json.dumps(dict(penalty=penalty, true=true)))

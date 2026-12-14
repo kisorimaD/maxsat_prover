@@ -111,8 +111,8 @@ def verify_minones(header, records):
     costs = {name: cover(next(records, None), name, beta, mu) for name in CASES}
     joint = next(records, None)
     require_fields(joint, {"kind", "origin", "actions"}, "coupled")
-    check(joint["kind"] == "coupled" and joint["origin"] == "manual", "expected manual rule")
-    costs["coupled"] = coupled(joint["actions"], beta, mu)
+    check(joint["kind"] == "coupled" and joint["origin"] in ("manual","synthesized"), "expected manual rule")
+    costs["coupled"] = coupled(joint["actions"], beta, mu, manual=joint["origin"]=="manual")
     stats, _ = terminal(next(records, None), beta, mu)
     check(
         next(records, None) == dict(kind="root", child="dispatcher") and not any(True for _ in records),
@@ -149,4 +149,7 @@ def verify_minones(header, records):
         costs={k: str(v) for k, v in costs.items()},
         terminal=stats,
     )
+    if joint["origin"]=="synthesized":
+        report["manual"].remove("coupled (five branches)")
+        report["synthesized"].append("coupled")
     return report, costs

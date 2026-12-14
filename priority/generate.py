@@ -54,11 +54,13 @@ def auxiliary(bases):
     yield "phi-tail", [Fraction(5**3, 2*4**3)]
 
 
-def generate(executable, target, policy_path=POLICY):
+def generate(executable, target, policy_path=POLICY, *, coefficients=None):
     policy = json.loads(policy_path.read_text(), object_pairs_hook=unique_json_object)
     if policy != json.loads(POLICY.read_text()):
         raise ValueError("unsupported policy")
-    bases = tuple(map(Fraction, (target, ".928115", ".983026", ".986330", ".983269", ".994559")))
+    if coefficients is None:
+        coefficients = (".928115", ".983026", ".986330", ".983269", ".994559")
+    bases = tuple(map(Fraction, (target, *coefficients)))
     if bases[0] <= 1:
         raise ValueError("target must exceed one")
     lemmas = json.loads((ROOT / "profiles/priority_lemmas.json").read_text())

@@ -1,0 +1,6 @@
+{
+  "profile": "minones-components-sat-v2",
+  "objective": "hamming-budget",
+  "policy": ["contact", "close-up-to-three", "shared-two", "star", "subcubic-component", "project", "assign-labels", "support", "sat"],
+  "lemmas": ["component-structure-v1", "support-projection-v1", "subexponential-3sat-v1"]
+}

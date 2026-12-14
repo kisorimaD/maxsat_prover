@@ -13,7 +13,7 @@ and the [research notes and proofs](docs/research/README.md).
 ## Build and run
 
 Requirements: a C++17 compiler, GNU Make 4.3 or later, Boost headers (Multiprecision, Rational and DynamicBitset), and
-Python 3.10 or later. Certificate generation and replay use the standard library.
+Python 3.10 or later. Python replay uses the standard library. Stage 5 numerical search also uses NumPy and SciPy.
 The concrete singleton terminal and its tests also require NetworkX.
 
 ```sh
@@ -195,6 +195,24 @@ python3 -m minones.solve obj/minones/proof.jsonl tests/fixtures/minones/example.
 Use `make certificate-minones` to regenerate the full proof, standalone
 repair certificate and report in `obj/minones/`. See the [profile guide](minones/README.md)
 for replay commands, the packet argument and the variable-cost adapter.
+
+## Stage 5 Counterexample-guided search
+
+Run `make check-search` to regenerate the four experiments in `obj/search/`
+and test independent replay. The [search guide](search/README.md) describes
+limits, witnesses, the fixed-system optimum and the assumptions behind each bound.
+The two new profiles ship with certificates that can be checked without a build,
+search history or numerical packages.
+
+```sh
+python3 -S verify_certificate_v2.py certificates/minones-components-sat-v2.jsonl --profile minones-components-sat-v2
+python3 -S verify_certificate_v2.py certificates/signed-conditions-v2.jsonl --profile signed-conditions-v2
+```
+
+The component bound of `2.308^k` assumes a subexponential polynomial-space
+3-SAT algorithm. The example DPLL solver only checks small inputs.
+For OR/AND the signed frontier gives `1.51288^m` at penalty ratio 3,
+conditional on the structural and graph lemmas listed by the verifier.
 
 ## Interactive exploration
 

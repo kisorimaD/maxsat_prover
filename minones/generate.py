@@ -162,9 +162,10 @@ def mix(block, beta, mu, neg, pos):
     raise ArithmeticError("no distribution found for " + block)
 
 
-def generate(executable, target, path=PROFILE):
+def generate(executable, target, path=PROFILE, *, recovered=None):
+    canonical = PROFILE if recovered is None else PROFILE.with_name("minones-search.json")
     profile = json.loads(path.read_text(), object_pairs_hook=unique_json_object)
-    if profile != json.loads(PROFILE.read_text()) or F(target) != F(1486, 625):
+    if profile != json.loads(canonical.read_text()) or F(target) != F(1486, 625):
         raise ValueError("minones-v2 requires the base policy and q=1486/625")
     beta = 1 / F(target)
     mu, s, u = search_marked(beta)
@@ -190,7 +191,10 @@ def generate(executable, target, path=PROFILE):
             rows=result["rows"],
             cost=str(F(*result["cost"])),
         )
-    yield dict(kind="coupled", origin="manual", actions=profile["coupled"])
+    if recovered is None:
+        yield dict(kind="coupled", origin="manual", actions=profile["coupled"])
+    else:
+        yield dict(kind="coupled", origin="synthesized", actions=recovered)
     neg, pos = prices(beta, s, u)
     terminal = dict(
         kind="repair",

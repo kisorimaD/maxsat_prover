@@ -12,7 +12,7 @@ void print_help()
 {
     std::cout << "Usage: ./maxsat_prover interactive\n"
                  "       ./maxsat_prover generate  # read TARGET DEPTH [INSPECTIONS]\n"
-                 "       ./maxsat_prover generate-v2 --profile weighted-compat-v1|weighted-fold-v2|weighted-priority-v2|minones-v2 --target Q [--policy FILE] [--out FILE] [--terminal-out FILE] [--unresolved FILE]\n"
+                 "       ./maxsat_prover generate-v2 --profile weighted-compat-v1|weighted-fold-v2|weighted-priority-v2|minones-v2|minones-components-sat-v2|signed-conditions-v2 --target Q [--tau B/A] [--policy FILE] [--out FILE] [--terminal-out FILE] [--unresolved FILE]\n"
                  "Run the interactive search. Type help to list its commands.\n"
                  "Run make check for tests.\n";
 }

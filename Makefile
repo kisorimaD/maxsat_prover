@@ -99,3 +99,16 @@ check-minones-reference: $(EXE)
 	python3 tests/minones_reference.py
 
 .PHONY: certificate-minones check-minones check-minones-reference
+
+SEARCH_DIR = $(BINDIR)/search
+
+certificate-search: $(EXE)
+	python3 -m search.driver --profile weighted-priority-v2 --mode fit-measure --seed 0 --out $(SEARCH_DIR)/weighted
+	python3 -m search.driver --profile minones-v2 --out $(SEARCH_DIR)/minones
+	python3 -m search.driver --profile minones-components-sat-v2 --out $(SEARCH_DIR)/components
+	python3 -m search.driver --profile signed-conditions-v2 --tau 3 --out $(SEARCH_DIR)/signed
+
+check-search: certificate-search
+	SEARCH_RESULTS=$(abspath $(SEARCH_DIR)) python3 -m unittest discover -s tests -p test_search.py -v
+
+.PHONY: certificate-search check-search
