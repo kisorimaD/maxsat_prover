@@ -216,7 +216,10 @@ class Solver:
             print(json.dumps(dict(source=rows, first=first, cleanup=data)), file=self.trace)
         return data["penalty"], f
 
-    def step(self, f):
+    def step(self, f, *, observation=None):
+        """Optionally record the dispatch path and signed branch assignments."""
+        if observation is not None:
+            observation["path"] = []
         occ, vs = fields(f)
         groups = list(parts(f, occ))
         slots = {abs(x): set(occ[x]+occ[-x]) for x in vs}
@@ -238,6 +241,8 @@ class Solver:
             return Counter(abs(z) for i in occ[x] for z in f[i][0] if deg[abs(z)] == 3)
 
         def branch(name, x, left=(), right=(), extra=()):
+            if observation is not None:
+                observation["assignments"] = [[x], [-x, *extra]]
             return name, [self.clean(restrict(f, [x]), left), self.clean(restrict(f, [-x, *extra]), right)]
 
         def rare(x):
@@ -311,8 +316,12 @@ class Solver:
                 ok = count in (1, 2)
             else:
                 raise ValueError("unknown dispatch predicate")
+            if observation is not None:
+                observation["path"].append(node if ok else "!" + node)
             node = yes if ok else no
 
+        if observation is not None:
+            observation["action"] = node
         if node in ("tiny", "binary", "cover"):
             return node, []
         if node == "split":
@@ -409,8 +418,12 @@ class Solver:
 
 
 def read_wcnf(path):
+    return parse_wcnf(Path(path).read_text())
+
+
+def parse_wcnf(text):
     rows = []
-    for line in Path(path).read_text().splitlines():
+    for line in text.splitlines():
         if not line.strip() or line.lstrip()[0] in "cp":
             continue
         weight, *clause, zero = map(int, line.split())

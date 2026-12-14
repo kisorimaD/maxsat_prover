@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MaxSAT Prover</title>
+<link rel="icon" href="data:,">
+<style>/*style*/</style>
+<header><div class="wrap line">
+  <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+    <rect width="32" height="32" rx="8" fill="#192943"/>
+    <path d="M16 8V13L8 21M16 13L24 21" stroke="white" fill="none" stroke-width="2"/>
+    <circle cx="16" cy="8" r="3" fill="white"/><circle cx="8" cy="22" r="3" fill="#72dcba"/><circle cx="24" cy="22" r="3" fill="#9bb6ff"/>
+  </svg>
+  <strong>MaxSAT Prover</strong><code id="filename"></code>
+  <input type="search" id="lookup" list="ids" placeholder="Найти ветвление по ID" aria-label="Поиск по ID ветвления" hidden>
+  <datalist id="ids"></datalist>
+  <button id="open" class="outline" hidden>Открыть файл</button>
+  <input type="file" id="file" hidden accept=".json,.jsonl,.wcnf">
+</div></header>
+<main class="wrap">
+  <div id="status" role="status" hidden></div>
+  <div id="summary"></div>
+  <nav></nav>
+  <section id="view"></section>
+</main>
+<dialog id="formula"></dialog>
+<script type="application/json" id="data">/*data*/</script>
+<script>/*script*/</script>
+</html>

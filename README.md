@@ -28,6 +28,50 @@ It accepts 470 strategy leaves and two analytic branching vectors at
 matching terminal this yields `O*(1.3803^m)` for the stated weighted model.
 See [the bottleneck report](docs/bottleneck.md) for formulas and bounds.
 
+## Certificate explorer
+
+Run `make visualize` and open [obj/priority/index.html](obj/priority/index.html)
+in a browser. The target reuses `obj/priority/proof.jsonl` or generates the
+1.30275 certificate if it is missing. The HTML works offline, including
+search and navigation. The interface is in Russian and retains the original
+proof IDs.
+
+The priority profile has three linked views.
+
+* **Граф алгоритма** starts at the root of the fixed policy. Follow yes
+  edges right and no edges down. Select a test to inspect its predicate,
+  or an action to see its assumptions and branch families.
+* **Дерево выполнения** shows recursive calls on three bundled WCNF
+  examples. Select a node to expand it. **Формулы и упрощения** compares
+  clauses before and after each assignment, including cleanup and penalties.
+  The tree uses the concrete solver, with cleanup witnesses replayed by
+  Python. It stops at terminal procedures and does not compute the optimum.
+  A link to a certificate case indicates the same dispatcher decision and
+  both exponent vectors. The proof bounds can also cover other transitions.
+* **Анализ сложности** opens on the highest branch cost. Rows and columns
+  give the left and right clause drops. Each cell shows the maximum among
+  its cases, with 9 covering all larger drops. The variant menu selects
+  an individual case, including its monomials, exact cost and policy path.
+
+```sh
+python3 visualize.py                         # local viewer, prints its loopback URL
+python3 visualize.py path/to/proof.jsonl     # start with another proof
+python3 visualize.py --wcnf example.wcnf --html example.html
+python3 visualize.py proof_tree.json --html proof.html
+```
+
+In the local viewer, drop a file or use **Открыть файл**. With the priority
+profile, a small all-soft `.wcnf` file adds an execution tree. The viewer
+limits inputs to 256 clauses and 4096 literal occurrences and marks any
+subtrees omitted by its 255-node budget. Tree generation needs the built
+`maxsat_prover` worker. Certificates go through the repository verifier
+before display. The viewer accepts v1
+Weighted MaxSAT JSON and JSONL and all registered v2 JSONL profiles.
+Compatibility and fold proofs show strategy trees with clause snapshots.
+Min-Ones and signed profiles have a simpler record and report view.
+The standalone HTML embeds one checked result. Loading other certificates
+requires the local Python process. The viewer uses only the standard library.
+
 ## Stage 1 compatibility certificate
 
 Run from the repository root. The C++ worker searches afresh. The Python

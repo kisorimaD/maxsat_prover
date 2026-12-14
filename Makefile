@@ -112,3 +112,10 @@ check-search: certificate-search
 	SEARCH_RESULTS=$(abspath $(SEARCH_DIR)) python3 -m unittest discover -s tests -p test_search.py -v
 
 .PHONY: certificate-search check-search
+
+# Reuse an existing proof, including a locally fitted measure.
+visualize: $(EXE)
+	@test -f $(PRIORITY_DIR)/proof.jsonl || $(MAKE) certificate-weighted-priority
+	python3 visualize.py $(PRIORITY_DIR)/proof.jsonl --html $(PRIORITY_DIR)/index.html
+
+.PHONY: visualize
