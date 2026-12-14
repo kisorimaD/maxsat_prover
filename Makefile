@@ -80,3 +80,22 @@ check-weighted-reference: $(EXE)
 	python3 tests/priority_reference.py
 
 .PHONY: certificate-weighted-priority check-weighted-priority check-weighted-reference
+
+MINONES_DIR = $(BINDIR)/minones
+
+certificate-minones: $(EXE)
+	./$(EXE) generate-v2 --profile minones-v2 --target 1486/625 --policy profiles/minones.json \
+		--out $(MINONES_DIR)/proof.jsonl --terminal-out $(MINONES_DIR)/repair.json \
+		--unresolved $(MINONES_DIR)/open.jsonl
+	python3 verify_certificate_v2.py $(MINONES_DIR)/proof.jsonl --profile minones-v2 \
+		--report $(MINONES_DIR)/report.json
+	python3 -m verifier.v2.repair $(MINONES_DIR)/repair.json
+
+check-minones: certificate-minones $(TEST_EXE)
+	./$(TEST_EXE)
+	python3 -m unittest discover -s tests -p test_minones.py -v
+
+check-minones-reference: $(EXE)
+	python3 tests/minones_reference.py
+
+.PHONY: certificate-minones check-minones check-minones-reference

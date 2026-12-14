@@ -1,3 +1,4 @@
+#include "minones.h"
 #include "weighted_state.h"
 #include "cert_logger.h"
 #include "cli.h"
@@ -11,7 +12,7 @@ void print_help()
 {
     std::cout << "Usage: ./maxsat_prover interactive\n"
                  "       ./maxsat_prover generate  # read TARGET DEPTH [INSPECTIONS]\n"
-                 "       ./maxsat_prover generate-v2 --profile weighted-compat-v1|weighted-fold-v2|weighted-priority-v2 --target Q [--policy FILE] [--out FILE] [--unresolved FILE]\n"
+                 "       ./maxsat_prover generate-v2 --profile weighted-compat-v1|weighted-fold-v2|weighted-priority-v2|minones-v2 --target Q [--policy FILE] [--out FILE] [--terminal-out FILE] [--unresolved FILE]\n"
                  "Run the interactive search. Type help to list its commands.\n"
                  "Run make check for tests.\n";
 }
@@ -28,6 +29,7 @@ int main(int argc, const char *argv[])
     }
     try
     {
+        if (command == "minones-covers") return minones::synthesize(std::cin, std::cout);
         if (command == "priority-effects") return weighted::priority::effects(std::cout);
         if (command == "priority-clean") return weighted::priority::clean_stream(std::cin, std::cout);
         if (command == "interactive")

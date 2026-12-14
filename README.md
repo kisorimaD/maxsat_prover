@@ -4,15 +4,16 @@ A strategy generator and independent verifier for **Weighted MaxSAT** with
 arbitrary-width soft clauses and positive binary integer weights. `m` counts
 clause instances, including duplicates. The repository checks the local
 recurrences of branching algorithms. The priority profile also includes a
-concrete solver for all-soft WCNF inputs.
+concrete solver for all-soft WCNF inputs. A separate profile synthesizes
+local strategies for **Min-Ones 3-SAT**.
 
 See the [five-stage development plan](docs/research/research-prover-roadmap.md)
 and the [research notes and proofs](docs/research/README.md).
 
 ## Build and run
 
-Requirements: a C++17 compiler, GNU Make 4.3 or later, Boost headers (Multiprecision and Rational), and
-Python 3. Certificate generation and replay use the standard library.
+Requirements: a C++17 compiler, GNU Make 4.3 or later, Boost headers (Multiprecision, Rational and DynamicBitset), and
+Python 3.10 or later. Certificate generation and replay use the standard library.
 The concrete singleton terminal and its tests also require NetworkX.
 
 ```sh
@@ -178,6 +179,22 @@ recovers an optimum by repeated restrictions and reverses the initial
 cleanup. Trace mode replays cleanup offsets, local assignments, autarky
 partners and the final injection. Concrete cleanup rejects opaque tails.
 The proof handles unknown tails through bounds on possible mergers.
+
+## Stage 4 Min-Ones 3-SAT
+
+`minones-v2` synthesizes six optimal local covers for the fixed templates
+and checks a deterministic `O*(2.3776^k)` strategy without a SAT oracle.
+The five coupled branches are supplied manually. The conditional report
+lists the fixed rules and the packet lemma used for derandomization.
+
+```sh
+make check-minones
+python3 -m minones.solve obj/minones/proof.jsonl tests/fixtures/minones/example.cnf 3
+```
+
+Use `make certificate-minones` to regenerate the full proof, standalone
+repair certificate and report in `obj/minones/`. See the [profile guide](minones/README.md)
+for replay commands, the packet argument and the variable-cost adapter.
 
 ## Interactive exploration
 

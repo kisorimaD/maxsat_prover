@@ -1,0 +1,8 @@
+c A pair of intersecting triples and a disjoint triple.
+p cnf 8 6
+1 2 3 0
+1 4 5 0
+6 7 8 0
+-1 0
+-2 0
+-6 0

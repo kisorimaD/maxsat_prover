@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from verifier.v2 import PROFILE, PROFILES, PRIORITY_PROFILE, verify
+from verifier.v2 import PROFILE, PROFILES, PRIORITY_PROFILE, MINONES_PROFILE, verify
 from verify_certificate_v2 import publish
 
 
@@ -18,14 +18,23 @@ def main():
     parser.add_argument("--depth", type=int, choices=range(4), default=3)
     parser.add_argument("--inspections", type=int, choices=range(4), default=2)
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--terminal-out", type=Path)
     parser.add_argument("--unresolved", type=Path)
     args = parser.parse_args(sys.argv[2:])
     if args.out and args.unresolved and args.out.resolve() == args.unresolved.resolve():
         parser.error("unresolved log must be separate from certificate")
-    if args.profile == PRIORITY_PROFILE:
-        from priority.generate import generate, POLICY
+    if args.terminal_out:
+        if args.profile != MINONES_PROFILE:
+            parser.error("--terminal-out requires minones-v2")
+        if any(path and path.resolve() == args.terminal_out.resolve() for path in (args.out, args.unresolved)):
+            parser.error("terminal must have its own path")
+    if args.profile in (PRIORITY_PROFILE, MINONES_PROFILE):
+        if args.profile == MINONES_PROFILE:
+            from minones.generate import generate, PROFILE as POLICY
+        else:
+            from priority.generate import generate, POLICY
         policy = args.policy or POLICY
-        if any(path and path.resolve() == policy.resolve() for path in (args.out, args.unresolved)):
+        if any(path and path.resolve() == policy.resolve() for path in (args.out, args.unresolved, args.terminal_out)):
             parser.error("output must be separate from the policy")
         rows = list(generate(sys.argv[1], args.target, policy))
         failures = []
@@ -45,7 +54,7 @@ def main():
         data = "".join(json.dumps(row, separators=(",", ":")) + "\n" for row in rows).encode()
     else:
         if args.policy:
-            parser.error("--policy requires weighted-priority-v2")
+            parser.error("--policy requires weighted-priority-v2 or minones-v2")
         batch = subprocess.run([sys.argv[1], "_v2-worker", args.target, str(args.depth),
                                 str(args.inspections), args.profile], capture_output=True)
         if batch.returncode:
@@ -57,6 +66,9 @@ def main():
             return 1
         data = batch.stdout
     report, _ = verify(data.splitlines(), args.profile)
+    if args.terminal_out:
+        terminal = next(r for r in rows if r["kind"] == "repair")
+        publish(args.terminal_out, (json.dumps(terminal, indent=2)+"\n").encode())
     if args.unresolved:
         publish(args.unresolved, b"")
     if args.out:

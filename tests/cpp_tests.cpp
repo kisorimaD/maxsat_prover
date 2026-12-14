@@ -1,3 +1,5 @@
+#include "minones.h"
+#include "cover_problem.h"
 #include "fold_tests.h"
 #include "cnf.h"
 #include "group_cover.h"
@@ -11,6 +13,33 @@
 using namespace std;
 
 namespace {
+void test_minones()
+{
+    using namespace minones;
+    State initial({{2,1}, {1,2}, {1,2,3}, {1,4,5}, {2,5,6}, {-3,6}}, 2);
+    auto marked = initial.apply({{}, {{1,2}}});
+    assert(marked.budget == 2 && marked.formula == initial.formula);
+    assert(marked.working().size() == 2 && marked.height() == 1);
+    auto next = marked.apply({{1}, {{5,6}}});
+    assert(next.budget == 1 && next.height() == 0 && next.marks == minones::Formula({{5,6}}));
+    assert(next.apply({{-3}, {}}).budget == 1);
+    assert(next.apply({{3}, {}}).reject());
+    assert(State({{1,2}}, 0, {{1,2}}).reject());
+    assert(State({{1}}, 0).apply({{-1}, {}}).reject());
+    assert(!State({}, 0).reject());
+    for (const Action &a : std::vector<Action>{{{-1}, {}}, {{}, {{2,3}}}, {{}, {{3,4},{4,5}}},
+                                               {{1,-1}, {}}, {{}, {}}, {{7}, {}}})
+    {
+        bool rejected = false;
+        try { marked.apply(a); } catch (const std::invalid_argument &) { rejected = true; }
+        assert(rejected);
+    }
+    cover::RowSet wide(130);
+    wide.set();
+    auto solution = cover::minimum<int>(130, {{wide, 3, 42}});
+    assert(solution && solution->actions == std::vector<int>{42});
+}
+
 void test_weighted_cnf()
 {
     using weighted::Weight;
@@ -208,6 +237,7 @@ int main(int argc, char **argv)
 {
     if (argc == 2 && string(argv[1]) == "--fold") { fold_tests::catalog(); return 0; }
     fold_tests::reductions();
+    test_minones();
     test_weighted_cnf();
     test_expose_nonempty_tail();
     test_group_cover();

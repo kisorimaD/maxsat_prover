@@ -11,7 +11,8 @@ from .fold import PROFILE as FOLD_PROFILE, OBJECTIVE, fold, guard_delete
 
 PROFILE = "weighted-compat-v1"
 PRIORITY_PROFILE = "weighted-priority-v2"
-PROFILES = (PROFILE, FOLD_PROFILE, PRIORITY_PROFILE)
+MINONES_PROFILE = "minones-v2"
+PROFILES = (PROFILE, FOLD_PROFILE, PRIORITY_PROFILE, MINONES_PROFILE)
 STRICT = ((3, 2), (4, 1))
 
 
@@ -213,6 +214,9 @@ class Replay:
 
 def verify(lines, profile=PROFILE):
     records = (json.loads(line, object_pairs_hook=unique_json_object) for line in lines)
+    if profile == MINONES_PROFILE:
+        from .minones import verify_minones
+        return verify_minones(next(records, None), records)
     if profile == PRIORITY_PROFILE:
         from .weighted_dispatch import verify_priority
         return verify_priority(next(records, None), records)

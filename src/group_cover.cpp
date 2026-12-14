@@ -1,3 +1,4 @@
+#include "cover_problem.h"
 #include "group_cover.h"
 #include "cnf.h"
 
@@ -53,68 +54,21 @@ std::optional<GroupCover> minimum_group_cover(int assignment_count,
     using weighted::Cost;
     if (assignment_count < 0)
         throw std::invalid_argument("invalid cover size");
-    std::vector<std::vector<int>> covers(candidates.size());
-    // Equal coverage needs only its cheapest group, irrespective of its image.
-    std::map<std::vector<int>, int> best_for_coverage;
+    std::vector<cover::Candidate<Cost>> choices;
     for (int i = 0; i < (int)candidates.size(); ++i)
     {
-        if (candidates[i].weight < Cost{})
-            throw std::invalid_argument("group cost must be nonnegative");
-        covers[i] = candidates[i].coverage;
-        std::sort(covers[i].begin(), covers[i].end());
-        covers[i].erase(std::unique(covers[i].begin(), covers[i].end()), covers[i].end());
-        for (int row : covers[i])
+        cover::RowSet rows(assignment_count);
+        for (int row : candidates[i].coverage)
+        {
             if (row < 0 || row >= assignment_count)
                 throw std::invalid_argument("group coverage outside assignment universe");
-        if (covers[i].empty()) continue;
-        auto [it, inserted] = best_for_coverage.emplace(covers[i], i);
-        if (!inserted && candidates[i].weight < candidates[it->second].weight)
-            it->second = i;
-    }
-    std::vector<std::vector<int>> covering(assignment_count);
-    for (const auto &[rows, candidate] : best_for_coverage)
-        for (int row : rows) covering[row].push_back(candidate);
-
-    struct Entry { std::optional<Cost> weight; int choice = -1; };
-    std::map<std::vector<int>, Entry> memo;
-    auto remove_covered = [&](const std::vector<int> &remaining, int group) {
-        std::vector<int> next;
-        std::set_difference(remaining.begin(), remaining.end(),
-                            covers[group].begin(), covers[group].end(),
-                            std::back_inserter(next));
-        return next;
-    };
-    std::function<std::optional<Cost>(const std::vector<int>&)> solve =
-        [&](const std::vector<int> &remaining) -> std::optional<Cost> {
-        if (remaining.empty()) return Cost{};
-        auto existing = memo.find(remaining);
-        if (existing != memo.end()) return existing->second.weight;
-        Entry best;
-        // Every cover contains a group covering the first uncovered row.
-        // Each transition removes that row, so overlap cannot create a cycle.
-        for (int group : covering[remaining.front()])
-        {
-            auto next = remove_covered(remaining, group);
-            auto tail = solve(next);
-            if (!tail) continue;
-            Cost weight = candidates[group].weight + *tail;
-            if (!best.weight || weight < *best.weight) best = {std::move(weight), group};
+            rows.set(row);
         }
-        memo.emplace(remaining, best);
-        return best.weight;
-    };
-    std::vector<int> remaining;
-    for (int i = 0; i < assignment_count; ++i) remaining.push_back(i);
-    auto weight = solve(remaining);
-    if (!weight) return std::nullopt;
-    GroupCover result{std::move(*weight), {}};
-    while (!remaining.empty())
-    {
-        int choice = memo.at(remaining).choice;
-        result.groups.push_back(choice);
-        remaining = remove_covered(remaining, choice);
+        choices.push_back({std::move(rows), candidates[i].weight, i});
     }
-    return result;
+    auto best = cover::minimum(assignment_count, choices);
+    if (!best) return std::nullopt;
+    return GroupCover{best->price, std::move(best->actions)};
 }
 
 std::vector<ScenarioCover> pareto_group_covers(int rows, std::size_t scenarios,
