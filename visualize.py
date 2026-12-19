@@ -5,10 +5,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 
+from synthesis.language import FORMAT as SYNTHESIS
 from verifier.check import FORMAT, WeightedChecker, check_certificate, unique_json_object
 from verifier.v2 import PRIORITY_PROFILE, PROFILES, STRICT, rational, verify
-from verifier.v2.weighted_dispatch import price
 from visualizer.execution import examples, execution
+from visualizer.priority import table
 
 ROOT = Path(__file__).resolve().parent
 ASSETS = ROOT / "visualizer"
@@ -87,24 +88,6 @@ def strategies(report, cases, nodes):
     return dict(view="strategies", rows=rows, nodes=nodes)
 
 
-def priority(header, records, costs):
-    bases = tuple(rational(header["bases"][k]) for k in "qABCUV")
-    branches = []
-    for row in records:
-        if row["kind"] != "branch":
-            continue
-        cost = costs[row["id"]]
-        terms = [price(bases, tuple(e["powers"])) for e in row["effects"]]
-        branches.append(dict(row, cost=float(cost), exact=str(cost), slack=float(1-cost),
-                             terms=list(map(float, terms))))
-    # Sort before conversion to browser numbers can turn close costs into ties.
-    branches.sort(key=lambda r: costs[r["id"]], reverse=True)
-    return dict(view="priority", rows=branches, policy=header["policy"]["nodes"],
-                runs=examples() if (ROOT / "maxsat_prover").is_file() else [],
-                checks=[r for r in records if r["kind"] in ("induction", "supports")],
-                decisions=[r for r in records if r["kind"] == "decision"])
-
-
 def explore(data):
     if not data.strip():
         raise ValueError("empty certificate")
@@ -117,14 +100,20 @@ def explore(data):
     if not isinstance(header, dict):
         raise ValueError("expected a certificate header")
     profile = header.get("profile")
+    if header.get("format") == SYNTHESIS:
+        from visualizer.v3 import explore as explore_v3
+        return explore_v3(lines)
     if header.get("format") == FORMAT:
         report, cases = legacy(header, lines)
         model = strategies(report, cases, {})
     elif profile in PROFILES:
-        report, costs = verify(lines, profile)
+        report, _ = verify(lines, profile)
         records = list(map(loads, lines[1:-1]))
         if profile == PRIORITY_PROFILE:
-            model = priority(header, records, costs)
+            model = table([header, *records])
+            model.update(view="priority", rows=model.pop("branches"))
+            if (ROOT / "maxsat_prover").is_file():
+                model["runs"] = examples()
         elif profile.startswith("weighted-"):
             nodes = {r["id"]: r for r in records}
             root = nodes[loads(lines[-1])["child"]]
@@ -132,7 +121,7 @@ def explore(data):
         else:
             model = dict(view="records", rows=records, header=header)
     else:
-        raise ValueError("expected a Weighted MaxSAT v1 or local-proof-v2 certificate")
+        raise ValueError("expected a v1, v2 or synthesis v3 certificate")
     target = target_value(report["q"])
     return dict(model, report=report, q="√2" if target == "sqrt2" else str(float(target)),
                 target=str(target))
@@ -152,8 +141,8 @@ def encode(model):
 def page(model, interactive=False):
     def read(name):
         return (ASSETS / name).read_text(encoding="utf-8")
-    return (read("index.html").replace("/*style*/", read("style.css"))
-            .replace("/*script*/", read("graphs.js") + "\n" + read("app.js"))
+    return (read("index.html").replace("/*style*/", read("style.css") + "\n" + read("v3.css"))
+            .replace("/*script*/", read("graphs.js") + "\n" + read("v3.js") + "\n" + read("app.js"))
             .replace("/*data*/", encode(dict(model, interactive=interactive))))
 
 

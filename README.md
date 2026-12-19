@@ -36,7 +36,14 @@ in a browser. The target reuses `obj/priority/proof.jsonl` or generates the
 search and navigation. The interface is in Russian and retains the original
 proof IDs.
 
-The priority profile has three linked views.
+For a synthesis certificate, run
+`python3 visualize.py obj/synthesis/root/proof.jsonl --html obj/synthesis/root/index.html`.
+The viewer replays the v3 proof, orders leaves by exact cost and links each
+inspection path to its local proof. An incomplete `candidate.jsonl` shows
+the remaining obligations. Use `make check-synthesis-ablation` to build
+the offline A–D comparison in `obj/synthesis/ablation/index.html`.
+
+The v2 priority profile has three linked views.
 
 * **Граф алгоритма** starts at the root of the fixed policy. Follow yes
   edges right and no edges down. Select a test to inspect its predicate,
@@ -60,13 +67,13 @@ python3 visualize.py --wcnf example.wcnf --html example.html
 python3 visualize.py proof_tree.json --html proof.html
 ```
 
-In the local viewer, drop a file or use **Открыть файл**. With the priority
+In the local viewer, drop a file or use **Открыть файл**. With the v2 priority
 profile, a small all-soft `.wcnf` file adds an execution tree. The viewer
 limits inputs to 256 clauses and 4096 literal occurrences and marks any
 subtrees omitted by its 255-node budget. Tree generation needs the built
 `maxsat_prover` worker. Certificates go through the repository verifier
 before display. The viewer accepts v1
-Weighted MaxSAT JSON and JSONL and all registered v2 JSONL profiles.
+Weighted MaxSAT JSON and JSONL and all registered v2 and v3 JSONL profiles.
 Compatibility and fold proofs show strategy trees with clause snapshots.
 Min-Ones and signed profiles have a simpler record and report view.
 The standalone HTML embeds one checked result. Loading other certificates

@@ -64,22 +64,26 @@ const go = (key, label) => button("tab", key, label + " →", "link");
 function start(model) {
     data = model;
     report = data.report;
-    rows = data.rows;
+    rows = data.branches || data.rows;
     selected = 0;
     family = "";
     groups = new Map();
-    if (data.view === "priority") {
+    if (data.view === "priority" || data.branches) {
         for (const [i,r] of rows.entries()) {
             if (!groups.has(r.family)) groups.set(r.family, []);
             groups.get(r.family).push(i);
         }
         resetGraphs();
         tabs = {policy:"Граф алгоритма", execution:"Дерево выполнения", priority:"Анализ сложности"};
-    } else if (data.view === "strategies") {
+    }
+    if (data.view === "strategies") {
         rows.sort((a,b) => b.cost-a.cost);
         tabs = {strategies:"Стратегии"};
-    } else tabs = {records:"Стратегия"};
-    tabs.lemmas = "Леммы · " + report.lemmas.length;
+    } else if (data.view === "synthesis") {
+        tabs = {synthesis:"Дерево и цены", setup:"Эксперимент"};
+        if (data.branches) Object.assign(tabs, {policy:"Резервный алгоритм", priority:"Неравенства · "+rows.length});
+    } else if (data.view !== "priority") tabs = {records:"Стратегия"};
+    if (report.lemmas.length || data.view !== "synthesis") tabs.lemmas = "Леммы · " + report.lemmas.length;
     tabs.report = "Отчёт";
     const min = report.profile.startsWith("minones");
     const title = min ? "Min-Ones 3-SAT" : report.profile.startsWith("signed") ? "Signed OR/AND" : "Weighted MaxSAT";
@@ -88,6 +92,10 @@ function start(model) {
     $("#lookup").value="";
     $("#lookup").hidden = !groups.size;
     $("#ids").innerHTML = groups.size ? rows.map(r=>option(r.id,"",null)).join("") : "";
+    if (data.view === "synthesis") {
+        synthesisView.start(title);
+        return show("synthesis");
+    }
     $("#summary").innerHTML = `
       <div><h1>${title} <span title="q = ${esc(data.target)}">O*(${esc(data.q)}<sup>${min?"k":"m"}</sup>)</span></h1>
       <div class="line"><code>${esc(report.profile)}</code>
@@ -105,11 +113,13 @@ function show(next) {
     $("nav").innerHTML = Object.entries(tabs).map(([k,v])=>button("tab",k,v,k===activeTab?"active":"")).join("");
     $("nav").scrollLeft = $("nav .active").offsetLeft - $("nav").offsetLeft - 20;
     const section = ({priority,policy,execution,measure,strategies,records,lemmas,
+        synthesis:synthesisView.render, setup:synthesisView.setup,
         report:()=>`<article><h2>Результат проверки</h2>${json(report)}</article>`})[tab]();
     const sub = activeTab==="priority" ? `<div class="subnav">
         ${button("tab","priority","Карта ветвлений",tab==="priority"?"chosen":"")}
         ${button("tab","measure","Потенциал и проверки",tab==="measure"?"chosen":"")}</div>` : "";
     $("#view").innerHTML = sub + section;
+    if (tab==="synthesis") synthesisView.bind();
     if (tab==="policy" || (tab==="execution" && data.runs.length)) drawGraph();
     const active=$(".families .chosen");
     if (active && active.parentElement.scrollWidth>active.parentElement.clientWidth)
@@ -159,7 +169,7 @@ function priority() {
 }
 
 function monomial(powers) {
-    return powers.map((p,i)=>p ? "qABCUV"[i]+(p===1?"":`<sup>${String(p).replace("-","−")}</sup>`) : "").join(" ");
+    return powers.map((p,i)=>p ? "qABCUVDE"[i]+(p===1?"":`<sup>${String(p).replace("-","−")}</sup>`) : "").join(" ");
 }
 
 function branch(ids) {
@@ -172,19 +182,23 @@ function branch(ids) {
     const forest=["Стертые позиции","Удалено троек","Удалено четвёрок","Резолюции троек","Резолюции четвёрок","Общие позиции"];
     const effects=forest.map((name,i)=>`<tr><td>${name}</td>${r.effects.map(e=>`<td>${e.forest[i]}</td>`).join("")}</tr>`).join("");
     const kids=r.effects.map((e,i)=>`<div class="child"><small>${i?"Правая":"Левая"} · Δm = ${drop(r.drops[i])}</small>
-        <div class="math">${monomial(e.powers)}</div><code>${fmt(r.terms[i])}</code></div>`).join("");
+        <div class="math">${monomial(r.powers[i])}</div><code>${fmt(r.terms[i])}</code></div>`).join("");
     return `<article class="inspector">
       <div class="line spread"><h2>Случай ${vector(r.drops.map(drop))}</h2><small>Вариант ${ids.indexOf(selected)+1} из ${ids.length}</small></div>
       <select aria-label="Вариант ветвления" id="variant">${variants}</select>
       <p>${actions[data.decisions.find(d=>d.id===r.decision).action]}</p>
+      ${r.refinement?`<p>Гарантированное уменьшение числа длинных клауз
+        <b>${vector(r.refinement.long_removed)}</b> для левой и правой ветвей.</p>`:""}
       <div class="fork"><span>m</span></div><div class="kids">${kids}</div>
       <div class="bar">${r.terms.map(t=>`<i style="width:${100*t}%"></i>`).join("")}</div>
       <div class="line spread"><b>Сумма</b><strong class="cost">${costText(r)} ≤ 1</strong></div>
       <div class="line spread muted">Запас <code>${r.slack.toPrecision(6)}</code></div>
       <div class="links">${button("decision",r.decision,"На графе →","link")}${go("measure","Мера")}</div>
+      ${r.witness?synthesisView.witness(r,selected):""}
       ${witnesses?`<div class="matches">Те же изменения потенциала в дереве ${witnesses}</div>`:""}
       ${details("Точная дробь",`<code class="fraction">${r.exact}</code>`)}
-      ${details("Эффекты и режимы",`<table><tr><th>Лес слияний</th><th>Л</th><th>П</th></tr>${effects}</table>
+      ${r.refinement?details("Совместный случай и показатели",json({observations:r.observations,...r.refinement,powers:r.powers})):""}
+      ${details(r.refinement?"Леса до уточнения и режимы":"Эффекты и режимы",`<table><tr><th>Лес слияний</th><th>Л</th><th>П</th></tr>${effects}</table>
         <p>${r.regimes.map(x=>x.join(" / ")).join(" · ")}</p>${json(r.effects)}`)}
       ${details("Леммы для этого решения", assumptions(r.decision))}
       </article>`;
@@ -202,21 +216,29 @@ function lemmas() {
 }
 
 function measure() {
-    const baseRows=Array.from("qABCUV",k=>`<tr><td>${k}</td><td>${fmt(pair(report.bases[k]))}</td>
+    const keys = "qABCUVDE".slice(0,Object.keys(report.bases).length);
+    const width = report.bases.D ? " D<sup>s</sup>" : "";
+    const marks = report.bases.E ? " E<sup>z</sup>" : "";
+    const baseRows=Array.from(keys,k=>`<tr><td>${k}</td><td>${fmt(pair(report.bases[k]))}</td>
         <td>${report.bases[k].join("/")}</td></tr>`).join("");
     const checks=data.checks.filter(r=>r.kind==="induction").map(r=>
-        `<tr><td>${r.id}</td><td>${r.checks.map(v=>`<span title="${v.join("/")}">${fmt(pair(v))}</span>`).join(" · ")}</td></tr>`).join("");
+        `<tr><td>${r.id}</td><td>${r.checks.map((v,i)=>`<span title="${v.join("/")}">${r.prices?.[i] ?? fmt(pair(v))}</span>`).join(" · ")}</td></tr>`).join("");
     return `<div class="columns"><article><h2>Потенциал формулы</h2>
         <p>Для максимальной степени не выше 4</p>
-        <div class="math">q<sup>m</sup> A<sup>n₃</sup> B<sup>n₄</sup> C<sup>[n₃ &gt; 0]</sup> U<sup>u</sup></div>
-        <p>Для степени 5 и выше</p><div class="math">q<sup>m</sup> B<sup>2n₃ + n₄</sup> V<sup>u</sup></div>
+        <div class="math">q<sup>m</sup>${width} A<sup>n₃</sup> B<sup>n₄</sup> C<sup>[n₃ &gt; 0]</sup> U<sup>u</sup></div>
+        <p>Для степени 5 и выше</p><div class="math">q<sup>m</sup>${width}${marks} B<sup>2n₃ + n₄</sup> V<sup>u</sup></div>
         <p>m — число клауз с повторами, n₃ и n₄ — числа переменных соответствующей степени.
         u учитывает единичные клаузы переменных степени 3 и переменных степени 4, чей литерал встречается хотя бы дважды.</p>
+        ${width?"<p>s — число клауз ширины один или два.</p>":""}
+        ${marks?`<p>При максимальной степени пять z учитывает до двух пятёрок с единичной на повторяющемся знаке. В остальных случаях z = 0.</p>
+          ${synthesisView.orders()}`:""}
         <p>Вклад ветви ограничивает отношение потенциала потомка к потенциалу родителя. Сумма вкладов не должна превышать 1.</p>
         <table><tr><th>База</th><th>Значение</th><th>Дробь</th></tr>${baseRows}</table>
-        ${report.dual?details("Двойственная оценка",json(report.dual)):""}</article>
+        ${report.dual?details("Двойственная оценка",json(report.dual)):""}
+        ${report.short_interval?details("Границы для данной системы",json(report.short_interval)):""}</article>
         <article><h2>Индукционные проверки</h2><p>Каждое значение ≤ 1. Наведите курсор для точной дроби.</p>
         <table>${checks}</table>
+        ${report.incidence_exclusions?details("Исключённые конфигурации",json(data.exclusions)):""}
         ${details("Гистограммы опор",data.checks.filter(r=>r.kind==="supports").map(r=>details(r.id,json(r.counts))).join(""))}</article></div>`;
 }
 
@@ -302,6 +324,7 @@ document.addEventListener("click", event=>{
     }
     if(cmd==="pick") {
         selected=Number(key);
+        if(tab==="setup") family=rows[selected].family;
         if(tab==="strategies") {
             $(".list .chosen").classList.remove("chosen");
             btn.classList.add("chosen");
@@ -360,7 +383,7 @@ async function load(file) {
     const isRun=file.name.toLowerCase().endsWith(".wcnf");
     status.textContent=(isRun?"Построение дерева ":"Проверка ")+file.name+"…";
     try {
-        if(isRun && !groups.size) throw Error("Сначала откройте сертификат weighted-priority-v2");
+        if(isRun && data.view!=="priority") throw Error("Сначала откройте сертификат weighted-priority-v2");
         const response=await fetch(isRun?"/execute":"/verify",{method:"POST",body:file});
         if(!response.ok) throw Error(await response.text());
         const model=await response.json();

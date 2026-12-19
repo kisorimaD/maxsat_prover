@@ -1,0 +1,24 @@
+.v3-title .line { flex-wrap:wrap; gap:7px }
+.v3-title .tag { margin:0 }
+.v3-warning { padding:8px 10px; background:#fff0d6; color:#914813; border-radius:5px; overflow-wrap:anywhere }
+.v3-bad { color:#b03619 }
+.v3 select { font-family:inherit; min-width:0 }
+.v3-price { font-size:21px; font-weight:550; margin:9px 0 }
+.v3-chips { margin:12px 0 2px }
+.v3 .list code { flex:none; font-size:12px }
+.v3 button:disabled { opacity:.45; cursor:default }
+.v3 ol { padding-left:24px }
+.v3 ol li { padding:3px; overflow-wrap:anywhere }
+.v3 ol li::marker { color:var(--blue) }
+.v3 aside { position:sticky; top:14px }
+.v3 article { overflow-wrap:anywhere }
+.v3-support { display:flex; flex-wrap:wrap; gap:4px 14px }
+#v3-pages { margin-top:12px }
+#v3-count { color:var(--muted) }
+#v3-list { max-height:clamp(240px,calc(100vh - 322px),650px) }
+@media(max-width:760px) {
+    .v3 aside { position:static }
+    #v3-list { max-height:205px }
+    .v3 ol { padding-left:17px }
+    .v3 .list button { padding:6px; gap:4px }
+}

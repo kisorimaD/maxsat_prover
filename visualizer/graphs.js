@@ -117,6 +117,7 @@ function policyInfo() {
             return button("graph",key,`<b>${i?"Нет":"Да"}</b> <span>${a?labels[a]:questions[key]}</span> →`,"next");
         }).join("");
         content=`<h2>${questions[policyKey]}</h2><p>${explanations[policyKey]}</p>
+            ${policyKey==="five"?synthesisView.orders():""}
             ${next}
             ${button("fold",policyKey,folded.has(policyKey)?"Раскрыть поддерево":"Свернуть поддерево","link")}
             ${details("Условие и выбор кандидата",`<p>Область — <code>${esc(rule[1])}</code><br>
@@ -139,7 +140,7 @@ function policyInfo() {
         ${path.length?details("Путь от корня · "+path.length,previous):""}
         ${details("Обозначения",`<p>Степень переменной — число вхождений. Пара (a,b) задаёт числа вхождений двух знаков.
         Тройка — переменная степени 3. У синглтона единственное вхождение редкого знака образует единичную клаузу.</p>`)}
-        ${button("tab","execution","Посмотреть выполнение на формуле →","link")}`;
+        ${data.branches?go("synthesis","Дерево и цены"):go("execution","Посмотреть выполнение на формуле")}`;
 }
 
 function execution() {
