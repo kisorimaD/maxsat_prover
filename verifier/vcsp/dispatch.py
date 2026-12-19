@@ -6,7 +6,11 @@ from verifier.v2.fold import check_catalog
 
 def verify(doc, expected=None):
     kind = doc["format"]
-    if kind == "vcsp-policy-1":
+    if kind == "vcsp-task-policy-1":
+        from .task import replay
+
+        report = replay(doc)
+    elif kind == "vcsp-policy-1":
         if doc["profile"] == "weighted":
             from .bounds import replay_weighted
 

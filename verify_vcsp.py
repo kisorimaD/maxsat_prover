@@ -11,10 +11,17 @@ from verifier.vcsp.dispatch import verify
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("certificate")
-    parser.add_argument("--policy", choices=PROFILES, help="require a policy for this profile")
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument("--task", help="require exactly this declarative input language")
+    target.add_argument("--policy", choices=PROFILES, help="require a policy for this profile")
     args = parser.parse_args()
     try:
-        report = verify(read(args.certificate), args.policy)
+        if args.task:
+            from verifier.vcsp.task import replay
+
+            report = replay(read(args.certificate), read(args.task))
+        else:
+            report = verify(read(args.certificate), args.policy)
     except (
         ValueError,
         KeyError,

@@ -1,0 +1,5 @@
+{
+  "n": 3,
+  "variables": [{"$cost": 3}, {"$cost": 1}, {"$cost": "3/2"}],
+  "rows": [["clause", [1, 2]], ["clause", [1, 3]]]
+}

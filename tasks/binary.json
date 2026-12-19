@@ -1,0 +1,12 @@
+{
+  "format": "boolean-task-1",
+  "name": "Binary submodular costs",
+  "variable_cost": [0, 0],
+  "functions": {
+    "pair": {
+      "negated": false,
+      "table": {"00": "$a", "01": "$b", "10": "$c", "11": "$d"},
+      "where": [[["$a", "$d"], "<=", ["$b", "$c"]]]
+    }
+  }
+}

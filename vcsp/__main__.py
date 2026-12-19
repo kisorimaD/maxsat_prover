@@ -9,7 +9,8 @@ from pathlib import Path
 from synthesis.io import peak_kib, save
 from verifier.vcsp.dispatch import verify
 
-from .core import PROFILES, Formula, load_instance, loads, read, require
+from . import tasks
+from .core import PROFILES, Formula, encoded, load_instance, loads, read, require
 
 
 def output(obj):
@@ -96,8 +97,13 @@ def parser():
     sub.add_argument("--depth", type=int, default=2)
     sub.add_argument("--limit", type=int, default=500)
     sub.add_argument("--slots", type=int, default=6)
+    sub = apps.add_parser("task", help="validate a task and optionally evaluate one assignment")
+    sub.add_argument("task", type=Path)
+    sub.add_argument("--instance", type=Path)
+    sub.add_argument("--true", type=int, nargs="*", help="indices set to one (default all zero)")
     sub = generator("policy", "synthesize a global strategy")
-    sub.add_argument("profile", choices=PROFILES)
+    sub.add_argument("profile", help="profile name or path to a boolean-task-1 file")
+    sub.add_argument("--reuse", type=Path, help="check and attach an existing policy to a task")
     sub.add_argument(
         "--prices",
         type=Path,
@@ -225,6 +231,35 @@ def window_tests(path):
     return tests
 
 
+def build_policy(args):
+    if args.profile in PROFILES:
+        require(args.reuse is None, "--reuse requires a task file")
+        return profile_policy(args)
+    task = read(args.profile)
+    args.profile = tasks.backend(task)
+    if args.reuse or args.profile == tasks.REFERENCE:
+        require(
+            not (
+                args.simple
+                or args.residual
+                or args.horizon
+                or args.minority_only
+                or args.prices
+                or args.features
+                or args.no_neighbour
+                or args.windows
+                or args.single_clause
+            )
+            and args.depth is None
+            and args.ratio is None,
+            "generation options are unavailable for reuse or enumeration",
+        )
+        return tasks.envelope(task, read(args.reuse) if args.reuse else None)
+    if args.ratio is None:
+        args.ratio = task.get("ratio")
+    return tasks.envelope(task, profile_policy(args))
+
+
 def profile_policy(args):
     require(
         args.profile == "signed" or not (args.simple or args.residual),
@@ -314,9 +349,25 @@ def main(args):
             if reply is not None:
                 output(reply)
         return 0
+    if cmd == "task":
+        task = read(args.task)
+        result = {"task": task["name"], "backend": tasks.backend(task)}
+        if args.instance:
+            f = tasks.load(task, args.instance, explicit=True)
+            ones = set(args.true or ())
+            require(ones <= f.variables, "assignment refers to absent variables")
+            result.update(true=sorted(ones), cost=encoded(f.value(ones)))
+        else:
+            require(args.true is None, "--true requires an instance")
+        output(result)
+        return 0
     inputs = []
+    if cmd == "policy" and args.profile not in PROFILES:
+        inputs.append(Path(args.profile))
     for key in (
         "config",
+        "reuse",
+        "task",
         "source",
         "catalog",
         "policy",
@@ -340,14 +391,43 @@ def main(args):
         from .runtime import Solver
 
         policy = read(args.policy)
-        f = load_instance(policy["profile"], args.instance)
+        task = None
+        if policy["format"] == tasks.POLICY:
+            from verifier.vcsp.task import binding
+
+            binding(policy)
+            task = policy["task"]
+            f = tasks.load(task, args.instance)
+            if policy["policy"] is None:
+                require(not args.library and not args.prefix, "reference enumeration has no rewrite library")
+                answer = tasks.baseline(f, args.k)
+                if args.report:
+                    save(
+                        args.report,
+                        {
+                            "answer": answer,
+                            "verification": verify(policy),
+                            "stats": {"assignments": 2 ** len(f.variables)},
+                        },
+                    )
+                output(answer)
+                return 0
+            policy = policy["policy"]
+        else:
+            f = load_instance(policy["profile"], args.instance)
         trace = [] if args.report else None
         solver = Solver(policy, library=[read(p) for p in args.library], audit=args.audit, trace=trace)
         ready = time.monotonic()
         prefix = read(args.prefix) if args.prefix else None
         answer = solver.solve(f, args.k, prefix=prefix)
+        if task and args.audit and answer is not None:
+            original = tasks.load(task, args.instance, explicit=True)
+            selected = set(answer["true"])
+            require(original.value(selected) == f.value(selected), "task adapter changed objective")
         if args.report:
             report = dict(solver.report)
+            if task:
+                report.update(task=task["name"], backend=policy["profile"])
             save(
                 args.report,
                 {
@@ -474,7 +554,7 @@ def main(args):
         else:
             doc = bundle([], [{"id": args.config.stem, "config": cfg, "reason": report["open"]}])
     elif cmd == "policy":
-        doc = profile_policy(args)
+        doc = build_policy(args)
     else:
         f = load_instance(args.profile, args.instance)
         if cmd in ("compose", "rewrite"):

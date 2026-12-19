@@ -1,0 +1,8 @@
+{
+  "format": "boolean-task-1",
+  "name": "Weighted Min-Ones",
+  "variable_cost": [0, "$cost"],
+  "functions": {
+    "clause": {"op": "or", "arity": [0, 3], "cost": null, "negated": true}
+  }
+}

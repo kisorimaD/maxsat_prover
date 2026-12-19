@@ -1,0 +1,9 @@
+{
+  "format": "boolean-task-1",
+  "name": "Signed MaxSAT",
+  "variable_cost": [0, 0],
+  "functions": {
+    "or": {"op": "or", "arity": [0, null], "cost": "weight", "negated": true},
+    "and": {"op": "and", "arity": [0, null], "cost": "weight", "negated": true}
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "format": "boolean-task-1",
+  "name": "Weighted MaxSAT",
+  "variable_cost": [0, 0],
+  "functions": {
+    "clause": {"op": "or", "arity": [0, null], "cost": "weight", "negated": true}
+  }
+}

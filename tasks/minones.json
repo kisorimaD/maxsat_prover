@@ -1,0 +1,8 @@
+{
+  "format": "boolean-task-1",
+  "name": "Min-Ones 3-SAT",
+  "variable_cost": [0, 1],
+  "functions": {
+    "clause": {"op": "or", "arity": [0, 3], "cost": null, "negated": true}
+  }
+}
