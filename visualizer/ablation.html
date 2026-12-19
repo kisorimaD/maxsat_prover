@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Вклад локального разбора · Weighted MaxSAT</title>
+<style>
+:root{font:15px/1.5 system-ui,sans-serif;color:#142c3d;background:#f4f6f7;--line:#dce4e8;--sub:#4c6575;
+  --accent:#1750ac;--good:#006d54;--bad:#a44018;font-variant-numeric:tabular-nums}
+*{box-sizing:border-box}
+body,h1,h2,p{margin:0}
+main,header div{width:min(1360px,94%);margin:auto}
+header{background:#102d40;color:white}
+header div,.line,.controls{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header div{padding:14px 0}
+a{color:var(--accent);text-underline-offset:3px}
+header a{color:white;font-size:13px}
+h1{font-size:clamp(23px,3vw,34px);letter-spacing:-.04em;margin:24px 0 3px}
+h2{font-size:17px}
+p,small,th{color:var(--sub)}
+button,select{font:inherit;color:inherit;background:white;cursor:pointer}
+button:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #ec9226;outline-offset:1px}
+button,select,.panel{border:1px solid var(--line);border-radius:8px}
+.controls{margin:20px auto 10px;justify-content:flex-start;align-items:end}
+.controls label{flex:1;min-width:215px;font-weight:600;font-size:13px}
+select{display:block;width:100%;margin-top:5px;padding:10px;font-size:14px;font-weight:400}
+.mode{display:flex;gap:4px;padding:3px;background:#dfe7ed;border-radius:9px}
+.mode button{background:transparent;padding:7px 12px;border:0;font-size:14px}
+.mode [aria-pressed=true]{background:white;box-shadow:0 1px 3px #1232;font-weight:600}
+#context{min-height:24px;font-size:14px}
+#counts{display:flex;gap:8px;flex-wrap:wrap;margin:15px 0}
+#counts button{display:flex;gap:10px;align-items:center;padding:11px 15px;flex:auto;
+ justify-content:space-between;font-size:14px;min-width:135px}
+#counts b{font-size:22px;line-height:1.2}
+#counts [aria-pressed=true]{border-color:#1750ac;box-shadow:inset 0 0 0 1px var(--accent)}
+.newly_closed{color:var(--good)}
+.improved{color:var(--accent)}
+.worse{color:var(--bad)}
+.unchanged{color:var(--sub)}
+#results{display:grid;grid-template-columns: minmax(0,1.75fr) minmax(342px,1fr);align-items:start;gap:16px}
+.panel{background:white;overflow:hidden}
+.caption{padding:14px 16px}
+.caption small{font-size:12px}
+.scroll{overflow:auto}
+table{width:100%;border-spacing:0;text-align:right;font-size:14px;white-space:nowrap}
+td,th{padding:9px 13px;border-top:1px solid var(--line)}
+th{font-size:12px;font-weight:600;background:#f8fafb}
+td:first-child,th:first-child,td:last-child,th:last-child{text-align:left}
+tbody tr{cursor:pointer}
+tbody tr:hover{background:#f4f8ff}
+tbody tr.chosen{background:#e8f1ff;box-shadow:inset 4px 0 var(--accent)}
+td button{font:600 13px ui-monospace,monospace;border:0;background:transparent;padding:2px;color:var(--accent)}
+td:last-child{font-size:13px;font-weight:550}
+.price{font-variant-numeric:tabular-nums}
+.over{color:var(--bad);font-weight:600}
+#detail{position:sticky;top:12px;padding:16px;font-size:14px}
+#detail article{margin-top:15px;padding-top:13px;border-top:1px solid var(--line)}
+#detail strong{font-size:15px;overflow-wrap:anywhere}
+#detail .price{font-size:19px;font-weight:600}
+#detail code{display:block;overflow-wrap:anywhere;color:var(--sub);margin:2px 0 9px;font-size:12px}
+#detail ol{padding-left:22px;margin:6px 0 0}
+#detail li{padding-left:3px;overflow-wrap:anywhere}
+#detail li::marker{font-size:12px;color:var(--sub)}
+#detail a{font-size:13px}
+#detail p{margin:4px 0}
+#detail summary{cursor:pointer;color:var(--accent);font-size:13px}
+#detail details{margin:10px 0;padding:7px 10px;background:#f4f6f7;border-radius:6px}
+#detail details code{white-space:pre-wrap}
+footer{padding:18px 0 30px;font-size:13px;color:var(--sub)}
+@media(max-width:1050px){#results{grid-template-columns:1fr}#detail{position:static}.scroll{max-height:430px}}
+@media(max-width:640px){.controls label{min-width:100%}#counts button{padding:9px;min-width:120px}
+ #counts b{font-size:18px}.mode{width:100%}.mode button{flex:1}header div{font-size:14px}
+ table,thead,tbody{display:block}tr{display:grid;grid-template-columns:1.45fr 1fr 1fr;border-top:1px solid var(--line)}
+ td,th{padding:8px 8px 3px;border:0}th{padding-bottom:8px}td{font-size:13px}td button{font-size:12px}
+ th:nth-child(2),th:last-child{display:none}
+ td:nth-child(2),td:last-child{grid-row:2;padding:0 8px 7px;font-size:12px}
+ td:nth-child(2){grid-column:1;color:var(--sub);text-align:left}td:nth-child(2):before{content:"Входы · "}
+ td:last-child{grid-column:2/4;text-align:right}th:nth-child(3),th:nth-child(4){overflow:hidden;text-overflow:ellipsis}
+ td:first-child button{white-space:normal;text-align:left}}
+</style>
+<header><div><strong>Weighted MaxSAT &nbsp; / &nbsp; Синтез v3</strong><a href="report.json">Исходный отчёт JSON</a></div></header>
+<main>
+<h1>Вклад локального разбора</h1>
+<p id="intro"></p>
+<div class="controls">
+  <label>Исходный опыт<select id="before"></select></label>
+  <label>С чем сравнить<select id="after"></select></label>
+  <div class="mode" role="group" aria-label="Область оптимизации">
+    <button id="series" aria-pressed="true">Общее дерево</button>
+    <button id="classwise" aria-pressed="false">По классам</button>
+  </div>
+</div>
+<p id="context"></p>
+<div id="counts" role="group" aria-label="Отбор классов"></div>
+<div id="results">
+  <section class="panel">
+    <div class="line caption"><h2>Исходные классы</h2><small>Цена ≤ 1 закрывает класс</small></div>
+    <div class="scroll"><table aria-label="Сравнение цен по классам">
+      <thead><tr><th>m / кратности</th><th>Входы</th><th id="left"></th><th id="right"></th><th>Изменение</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table></div>
+  </section>
+  <aside class="panel" id="detail" aria-live="polite"></aside>
+</div>
+<footer>В каждом классе зафиксированы число клауз m и пары кратностей знаков переменных.
+Цена класса равна максимуму по его входам. Сравнения используют точные дроби.
+Кандидаты с незакрытыми случаями сохраняются для анализа. Результаты относятся к этому стенду и каталогу.</footer>
+</main>
+<script type="application/json" id="data">/*data*/</script>
+<script>
+"use strict";
+const byId=id=>document.getElementById(id);
+const data=JSON.parse(byId("data").textContent);
+const names={A:"Присваивание",B:"Глобальные проверки",C:"Локальный разбор",D:"Оба вида проверок",
+  "B-frozen":"Дерево B, простые листья","D-frozen":"Дерево B, локальные листья",
+  "D-fixed":"Степень ≥ 6","D-range":"Пороги степени 3–8","D-fold":"Со свёрткой"};
+const rules={"empty-tail":"Проверка пустоты","expose-neighbour":"Раскрытие соседа","group-cover":"Покрытие",
+  "assign-both":"Присваивание","minority":"Редкий знак","fold":"Свёртка"};
+const captions={all:"Все классы",newly_closed:"Впервые закрыто",improved:"Дешевле",worse:"Дороже",unchanged:"Цена та же"};
+const properties={degree:"степень",majority:"большая кратность",minority:"меньшая кратность",positive:"положительных вхождений",
+  negative:"отрицательных вхождений","rare-length":"ширина редкой клаузы","binary-contacts":"бинарных контактов",m:"число клауз"};
+const scopes={series:"В каждом опыте одно дерево на весь стенд. Его цена на отдельном классе может вырасти.",
+  classwise:"Для каждого класса поиск выполнен отдельно. Каждой строке соответствуют собственные кандидаты."};
+let mode="series", filter="all", selected;
+function decimal(s,digits=6){
+  const [n,d=1n]=s.split("/").map(BigInt), scale=10n**BigInt(digits);
+  const rounded=(n*scale+d/2n)/d;
+  return String(rounded/scale)+","+String(rounded%scale).padStart(digits,"0");
+}
+const label=s=>s.replace("m=","").replace("/", " / ").replaceAll(",",", ");
+function add(parent,tag,text="",style=""){
+  const node=document.createElement(tag);node.textContent=text;node.className=style;parent.append(node);return node;
+}
+function title(name){
+  const [base,op]=name.split("-without-");
+  return op?base+" без наблюдения «"+rules[op]+"»":name+" · "+names[name];
+}
+function eventText(step){
+  if(step.event==="select")return "Центр "+step.variable+" · "+(step.method==="first"?"первый":"максимальная степень")+
+    (step.source==="all"?" среди всех":" в "+step.source);
+  if(step.event==="test"){
+    const [scope,name,op,d]=step.test, sign={">=":"≥","<=":"≤"}[op]||op;
+    const source=scope==="exists-variable"?"∃x · ":scope==="selected"?"У центра · ":"";
+    return source+properties[name]+" "+sign+" "+d+" → "+(step.result?"да":"нет");
+  }
+  if(step.event==="inspect")return rules[step.op]+", позиция "+step.site+" → "+JSON.stringify(step.choice);
+  return rules[step.action]+" · имена "+step.names.join(", ")+" · падения ("+step.drops.join(", ")+")";
+}
+function detail(key){
+  selected=key;
+  for(const row of byId("rows").rows){
+    const active=row.dataset.key===key;
+    row.classList.toggle("chosen",active);
+    row.querySelector("button").setAttribute("aria-pressed",active);
+  }
+  const panel=byId("detail");panel.replaceChildren();
+  if(!key){add(panel,"p","Нет классов с таким изменением.");return}
+  add(panel,"h2","Самый дорогой путь");
+  add(panel,"p","m = "+label(key));
+  for(const name of [byId("before").value,byId("after").value]){
+    const cell=data[mode][name][key], block=add(panel,"article"), line=add(block,"div","","line");
+    add(line,"strong",name);
+    add(line,"span",decimal(cell.cost),"price"+(cell.closed?"":" over"));
+    add(block,"code",cell.cost);
+    add(block,"div",Object.entries(cell.actions).map(([op,n])=>rules[op]+" × "+n).join(" · "));
+    add(block,"p","Входов с ценой выше 1 — "+cell.obligations+" из "+cell.inputs);
+    if((cell.optimization||data.summary[name].optimization)==="interrupted")
+      add(block,"p","Перебор прерван. Показан лучший найденный вариант.");
+    if(cell.first_useful)add(block,"p","Первое полезное наблюдение — "+rules[cell.first_useful.op].toLowerCase());
+    if(cell.necessary_for_optimum?.length)add(block,"p","Для минимума требуется "+cell.necessary_for_optimum.map(x=>rules[x].toLowerCase()).join(", "));
+    if(cell.without){
+      const box=add(block,"details");
+      add(box,"summary","Что дало каждое наблюдение");
+      for(const [op,r] of Object.entries(cell.without)){
+        const variant=name+"-without-"+op, comparison=data[mode][variant][key];
+        add(box,"p",rules[op]);
+        add(box,"div","Дешевле "+r.saved+" · дороже "+r.lost+" · без изменения "+r.equal);
+        const link=add(box,"a","Без наблюдения · "+decimal(r.cost)+" · JSONL");
+        link.href=mode==="classwise"?comparison.candidate:variant+"/candidate.jsonl";
+      }
+      if(cell.useful_example){
+        const sample=cell.useful_example;
+        add(box,"p","Пример снижения цены с "+decimal(sample.without)+" до "+decimal(sample.cost));
+        add(box,"code",sample.input.map(([lits,w])=>[w,...lits,0].join(" ")).join("\n"));
+      }
+    }
+    const list=add(block,"ol");
+    for(const step of cell.worst)add(list,"li",eventText(step));
+    const link=add(block,"a","Кандидат JSONL");
+    link.href=mode==="classwise"?cell.candidate:name+"/candidate.jsonl";
+  }
+}
+function draw(){
+  const a=byId("before").value,b=byId("after").value, left=data[mode][a], right=data[mode][b];
+  byId("context").textContent=scopes[mode];
+  for(const [id,name] of [["left",a],["right",b]]){
+    byId(id).textContent=name.length>8?(id==="left"?"Было":"Стало"):name;
+    byId(id).title=title(name);
+  }
+  const keys=Object.keys(captions), counts=Object.fromEntries(keys.map(k=>[k,0]));
+  const rows=Object.keys(left).map(key=>{
+    const x=left[key],y=right[key],diff=data.rank[y.cost]-data.rank[x.cost];
+    const change=!x.closed&&y.closed?"newly_closed":diff<0?"improved":diff>0?"worse":"unchanged";
+    counts.all++;counts[change]++;
+    return {key,x,y,change};
+  }).sort((u,v)=>keys.indexOf(u.change)-keys.indexOf(v.change)||u.key.localeCompare(v.key));
+  for(const key of keys){
+    byId(key).setAttribute("aria-pressed",filter===key);
+    byId(key).querySelector("b").textContent=counts[key];
+  }
+  const body=byId("rows");body.replaceChildren();
+  const shown=rows.filter(r=>filter==="all"||r.change===filter);
+  for(const {key,x,y,change} of shown){
+    const tr=add(body,"tr");tr.dataset.key=key;
+    const pick=add(add(tr,"td"),"button",label(key));
+    pick.setAttribute("aria-controls","detail");
+    tr.onclick=()=>detail(key);
+    add(tr,"td",x.inputs);
+    for(const row of [x,y])add(tr,"td",decimal(row.cost),row.closed?"":"over").title=row.cost;
+    add(tr,"td",captions[change],change);
+  }
+  detail(shown.some(r=>r.key===selected)?selected:shown[0]?.key);
+}
+byId("intro").textContent=data.summary.A.inputs+" входов · "+Object.keys(data.series.A).length+" исходных классов · q ≈ "+decimal(data.q,12).replace(/,?0+$/,"");
+byId("intro").title="q = "+data.q;
+for(const [id,initial] of [["before","D"],["after","D-fold"]]){
+  const select=byId(id);
+  for(const name of [...Object.keys(names),...Object.keys(data.summary).filter(x=>!names[x])]){
+    if(data.summary[name])add(select,"option",title(name)).value=name;
+  }
+  select.value=initial;
+  select.onchange=()=>{filter="all";selected=null;draw()};
+}
+for(const key of Object.keys(scopes))byId(key).onclick=()=>{
+  mode=key;filter="all";selected=null;
+  for(const k of Object.keys(scopes))byId(k).setAttribute("aria-pressed",k===key);
+  draw();
+};
+for(const [key,text] of Object.entries(captions)){
+  const button=add(byId("counts"),"button",text,key);
+  button.id=key;add(button,"b");button.onclick=()=>{filter=key;draw()};
+}
+draw();
+</script>
+</html>

@@ -1,5 +1,11 @@
 # Stage 5 experiments
 
+The [v3 synthesis guide](SYNTHESIS.md) covers stages 6–10, including
+predicate selection, local proofs, the finite benchmark and joint fitting.
+The [degree-three experiment](TRIPLES.md) fits a measure without external
+lemmas and independently checks the resulting tree at 1.365676519989626.
+The commands below reproduce the v2 control experiments.
+
 Run from the repository root with the usual build dependencies, NetworkX,
 NumPy and SciPy. The optimization, component and signed algorithms adapt the
 research prototypes identified in the [roadmap](../docs/research/research-prover-roadmap.md#s5).
@@ -47,8 +53,25 @@ Renaming swaps these outcomes and changing weights can change cleanup.
 
 The optional `python3 -m priority.solve --probe` tests both assignments
 of each variable and retains the original split unless the measured cost
-strictly decreases. A better universal bound remains open. Features lacking
-cleanup, initial-measure and induction proofs are restricted to ranking.
+strictly decreases. Features lacking cleanup, initial-measure and induction
+proofs are restricted to ranking. The [v3 short-clause experiment](SHORT_CLAUSES.md)
+adds a seventh coordinate and a joint width split. Replaying all branches and
+induction inequalities gives a conditional upper bound of `1.302687687283005`.
+The [incidence refinement](INCIDENCE.md) tightens this to `1.302613725150943`
+under the same structural assumptions. The [marked degree-five experiment](MARKED.md)
+compares all six admissible orders of three classes of centres. Adding an
+eighth coordinate gives a conditional upper bound of `1.299671708571617`.
+All three experiments have separate rational lower bounds for their
+respective systems of 682, 694 and 827 cases.
+For the last system, [four unit-weight inputs](MARKED.md#attained) realize
+the entire supporting plane. Replay checks that the chosen extension is
+inapplicable independently of its price, verifies the order of cleanup
+and recomputes the plane from the actual calls.
+
+The [mixed eight-drop check](MARKED.md#mixed-tail)
+includes the packing of seven triples on seven positions. The generator
+and checker compare its price with the other forests at every coefficient
+point. All 667 control prices and the fixed policy hash are preserved.
 
 ## Min-Ones
 

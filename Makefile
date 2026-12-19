@@ -149,3 +149,38 @@ check-synthesis: all $(TEST_EXE)
 	./$(TEST_EXE)
 	python3 -m unittest discover -s tests -p 'test_synthesis*.py' -v
 
+check-synthesis-blind:
+	python3 tests/synthesis_blind.py --out $(SYNTHESIS_DIR)/blind
+
+check-synthesis-ablation: $(BINDIR)/finite-worker
+	python3 -m search.ablation --config experiments/ablation.json --out $(SYNTHESIS_DIR)/ablation
+
+check-synthesis-long: all check-synthesis-blind certificate-minones check-synthesis-ablation
+	python3 -m search.synthesize --config experiments/weighted-root.json --out $(SYNTHESIS_DIR)/one-leaf \
+		--import-tree $(SYNTHESIS_DIR)/blind/root/tree.json --hole /no/yes/next
+	python3 -m search.synthesize --config experiments/weighted-components.json --out $(SYNTHESIS_DIR)/components
+	OPENBLAS_NUM_THREADS=1 python3 -m search.synthesize --config experiments/priority-compatibility.json --out $(SYNTHESIS_DIR)/priority-compatibility
+	OPENBLAS_NUM_THREADS=1 python3 -m search.synthesize --config experiments/priority-free.json --out $(SYNTHESIS_DIR)/priority-free
+	OPENBLAS_NUM_THREADS=1 python3 -m search.synthesize --config experiments/priority-short.json --out $(SYNTHESIS_DIR)/priority-short
+	OPENBLAS_NUM_THREADS=1 python3 -m search.synthesize --config experiments/priority-incidence.json --out $(SYNTHESIS_DIR)/priority-incidence
+	OPENBLAS_NUM_THREADS=1 python3 -m search.synthesize --config experiments/priority-marked.json --out $(SYNTHESIS_DIR)/priority-marked
+	python3 -m search.synthesize --config experiments/finite-all.json --out $(SYNTHESIS_DIR)/finite-all
+	OPENBLAS_NUM_THREADS=1 python3 tests/synthesis_long.py --out $(SYNTHESIS_DIR)
+
+SYNTHESIS_JOBS ?= 2
+check-synthesis-observations: $(BINDIR)/finite-worker
+	python3 tests/synthesis_observations.py --out $(SYNTHESIS_DIR)
+
+check-synthesis-weights: synthesis
+	python3 tests/synthesis_weights.py --out $(SYNTHESIS_DIR)
+
+check-synthesis-exhaustive: check-synthesis-long check-synthesis-observations
+	python3 tests/synthesis_marked.py --out $(SYNTHESIS_DIR)
+	python3 tests/synthesis_stress.py --out $(SYNTHESIS_DIR)
+	python3 tests/synthesis_exhaustive.py --jobs $(SYNTHESIS_JOBS) --out $(SYNTHESIS_DIR)
+
+synthesis-replay: synthesis check-synthesis-long check-synthesis-observations
+	python3 -E -S -m search.bundle --out $(SYNTHESIS_DIR)
+
+.PHONY: synthesis synthesis-triples check-synthesis check-synthesis-blind check-synthesis-ablation check-synthesis-long \
+	check-synthesis-observations check-synthesis-weights check-synthesis-exhaustive synthesis-replay

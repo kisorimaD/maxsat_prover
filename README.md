@@ -7,13 +7,16 @@ recurrences of branching algorithms. The priority profile also includes a
 concrete solver for all-soft WCNF inputs. A separate profile synthesizes
 local strategies for **Min-Ones 3-SAT**.
 
-See the [five-stage development plan](docs/research/research-prover-roadmap.md)
+See the [development plan for stages 1–5](docs/research/research-prover-roadmap.md),
+the [synthesis guide for stages 6–10](search/SYNTHESIS.md), the
+[synthesis roadmap](docs/research/research-prover-synthesis-roadmap.md),
 and the [research notes and proofs](docs/research/README.md).
 
 ## Build and run
 
 Requirements: a C++17 compiler, GNU Make 4.3 or later, Boost headers (Multiprecision, Rational and DynamicBitset), and
 Python 3.10 or later. Python replay uses the standard library. Stage 5 numerical search also uses NumPy and SciPy.
+Joint strategy and measure fitting uses the same numerical dependencies.
 The concrete singleton terminal and its tests also require NetworkX.
 
 ```sh
@@ -27,6 +30,64 @@ It accepts 470 strategy leaves and two analytic branching vectors at
 `q = 13803/10000 < √2`, without imported Xiao lemmas. With the polynomial
 matching terminal this yields `O*(1.3803^m)` for the stated weighted model.
 See [the bottleneck report](docs/bottleneck.md) for formulas and bounds.
+
+## Strategy synthesis (v3)
+
+The [experiment files](experiments/) specify allowed predicates, selectors,
+inspections, actions and limits. The v3 reader checks a chosen tree from
+its input domain and the facts established along each path. The syntax
+hash identifies the language. The output tree can vary between experiments.
+
+```sh
+make
+python3 -m search.synthesize --config experiments/weighted-31.json --out obj/synthesis/31
+python3 -m search.synthesize --config experiments/weighted-root.json --out obj/synthesis/root
+python3 -S verify_certificate_v3.py obj/synthesis/root/proof.jsonl \
+    --profile weighted-synthesis-v3 --config experiments/weighted-root.json --summary
+python3 -m synthesis.solve obj/synthesis/root/proof.jsonl tests/fixtures/priority/mixed-g5.wcnf
+```
+
+The root experiment at 1.3803 covers arbitrary positive integer soft weights
+and clause widths. It selects three tests from 29 choices and closes every
+case using local proofs. Replay reports `verified` with no external lemmas
+or manual subtrees. The [degree-three measure](search/TRIPLES.md) improves
+the bound to **`O*(1.365676519989626^m)`** with the same guarantees. Run
+`make synthesis-triples` to fit the coefficient and rebuild the policy.
+The [matching variant](experiments/weighted-root-matching.json)
+is `conditional` on its polynomial terminal. The exact finite experiments
+report optimality only for their stated inputs and grammar. For Weighted Priority,
+the [short-clause measure](search/SHORT_CLAUSES.md), [incidence
+bounds](search/INCIDENCE.md) and [choice of degree-five centres](search/MARKED.md)
+give a **conditional** upper bound of `O*(1.299671708571617^m)` under the
+declared structural lemmas. The last experiment is `experiments/priority-marked.json`.
+Replay checks the full fallback policy and a fresh rational tangent for
+each refined system. [Four concrete WCNFs](search/MARKED.md#attained)
+attain all supporting inequalities of the last system. Its lower endpoint
+also applies to exact one-step prices for that policy and measure.
+
+Use `make synthesis` for the nine standard results, `make check-synthesis` for
+the fast suite and `make check-synthesis-long` for isolated discovery, the
+complete finite bench, ablation, joint fitting and solver comparisons.
+`make check-synthesis-observations` certifies that at 1.3803 the three-variable
+bench needs exactly two neighbour inspections in the stated local language.
+It also verifies the tight two-inspection price of about 0.944943.
+`make check-synthesis-exhaustive SYNTHESIS_JOBS=6` includes both suites,
+stress tests of joint masses with up to eight coordinates and a comparison of the general,
+component, degree-three and finite strategies on all 16,268,885 normalized inputs.
+For [multisets with weights 1 and 2](search/SYNTHESIS.md#weights), run
+`make check-synthesis-weights`. It verifies a separate census of 1,222,568,958
+normalized inputs and runs four strategies on all 1,178,846 inputs in the
+smaller domain with up to three variables and five clauses.
+The [guide](search/SYNTHESIS.md) describes the proof boundary, partial
+imports, resource limits and the coupled Min-Ones experiment.
+
+After `make synthesis`, run `python3 -m search.bundle --only 31 root triples-fit`
+to package a portable verifier and the selected certificates in
+`obj/synthesis/replay-selection.zip`. For a full deterministic archive
+use `make synthesis-replay`. Extract `obj/synthesis/replay-v3.zip` and run
+`python3 -E -S recheck.py --all` in the `replay-v3` folder.
+The full archive covers 421 experiments with the Python
+standard library, including the 399 ablations and negative controls.
 
 ## Certificate explorer
 
