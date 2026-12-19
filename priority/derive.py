@@ -188,9 +188,12 @@ def alternatives(f, l, r, obs, side, fact, tables):
         if (shape, n) in tables:
             shapes = tables[shape, n]
         else:
-            # At large e retain only the injection and pair packing bounds.
-            limit = (n*(n-1)//2 - 3)//3 if shape == "mixed" else n
-            shapes = [(i, n-i, 0, 1) for i in range(min(n, limit)+1)]
+            # At large e use the injection. In a mixed component the
+            # pivot has degree FOUR. A triple may use two of its three
+            # positive slots (their union still has size five). In
+            # particular seven triples fit on seven slots.
+            shapes = [(i, n-i, 7 if shape == "mixed" and n == i == 7 else 0, 1)
+                      for i in range(n+1)]
         for a, b, repeated, _ in shapes:
             if pool in ("positive", "last") and e == 3 and a+b:
                 continue
@@ -225,6 +228,10 @@ def exponent(f, l, r, obs, side, fact, witness):
     i, j = a+z, b+w
     gain = fact["moves"]
     lost = d - len(fact["unavailable"]) - fact["credit"]
+    if fact["pool"] == "mixed" and d == e == 8 and a == 7:
+        # All 21 pairs are used. Every nonprivate slot contains three
+        # variables, the private unit is uncounted and no live joins remain.
+        lost = 0
     if fact["pool"] == "mixed" and r == 1:
         if l == 6 and not obs["binary"]:
             # Partition further by whether the surviving occurrences attain

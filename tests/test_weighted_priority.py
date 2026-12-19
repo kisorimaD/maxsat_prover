@@ -8,9 +8,10 @@ import subprocess
 import tempfile
 import unittest
 
-from priority.derive import alternatives, exponent, mass
+from priority.derive import alternatives, bound, exponent, mass
 from priority.solve import BASES, ROOT, Solver, features, read_wcnf
 from verifier.v2 import PRIORITY_PROFILE, verify
+from verifier.v2.weighted_dispatch import effect
 from verifier.v2.weighted_state import replay
 
 FIX = ROOT / "tests/fixtures/priority"
@@ -123,6 +124,22 @@ class WeightedProof(unittest.TestCase):
         self.assertEqual(proc.stdout, b"")
         self.assertEqual(out.read_bytes(), b"previous")
         self.assertIn("five-singleton/5/1/binary=0", [json.loads(r)["id"] for r in log.read_bytes().splitlines()])
+
+    def test_saturated_seven_slots(self):
+        # Six full triples and four lost units dominate at the reference
+        # coefficient. Moving U towards one exposes the seven-triple case.
+        tables = {(r["type"], r["slots"]): r["counts"] for r in self.rows if r["kind"] == "supports"}
+        bases = (*BASES[:4], BASES[5], BASES[5])
+        for right in range(1, 10):
+            args = ("singleton-branch", 8, right, {}, 0)
+            control, _ = bound(*args, tables, BASES)
+            entry, value = bound(*args, tables, bases)
+            self.assertEqual(control["powers"], [-8, -6, -2, -1, -4, 0])
+            self.assertEqual(entry["powers"], [-8, -7, -1, -1, 0, 0])
+            self.assertEqual(entry["forest"], [8, 7, 0, 0, 0, 7])
+            self.assertEqual(effect(entry, *args, bases), value)
+            with self.assertRaisesRegex(ValueError, "uncovered more expensive forest"):
+                effect(control, *args, bases)
 
     def test_rejections(self):
         def reject(key, edit, reason):

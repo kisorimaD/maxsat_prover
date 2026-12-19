@@ -316,8 +316,13 @@ def allocations(cubic, pool, d, s, private, triple_count):
         if slots <= 6 or (slots == 7 and kind == "cubic"):
             counts = supports(kind, slots)
         else:
-            cap = (slots*(slots-1)//2-3)//3 if pool == "mixed" else slots
-            counts = [(i, slots-i, 0, 1) for i in range(slots+1) if i <= cap]
+            cap = min(slots, slots*(slots-1)//6) if pool == "mixed" else slots
+            counts = [(i, slots-i, 0, 1) for i in range(cap+1)]
+            if pool == "mixed" and slots == 7:
+                # Only pairs *between triples* are forbidden to repeat.
+                # A four may share two occurrences with a triple. In
+                # the extremal packing 3*7 pairs exhaust all C(7,2).
+                counts[-1] = (7, 0, 7, 1)
         for full3, full4, double, _ in counts:
             if pool in ("positive", "last") and erased == 3 and full3+full4:
                 continue
@@ -365,6 +370,11 @@ def effect(node, f, x, y, obs, side, bases):
         net = p["created"] + p["credit"] + len(p["unavailable"]) - d
         gain = p["moves"]
         estimates = [(gain, net)]
+        if p["pool"] == "mixed" and d == e == 8 and h == 7:
+            # Three complete triples meet each of the seven positions.
+            # Only the pivot's private (uncounted) unit can disappear.
+            check(shared == 7 and not k and not live3 and not live4, "incomplete seven-slot packing")
+            estimates = [(gain, 0)]
         if p["pool"] == "mixed" and y == 1:
             if x == 6 and not obs["binary"]:
                 survivors = max(i, 6-2*i-3*j)
