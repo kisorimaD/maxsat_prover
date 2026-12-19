@@ -190,3 +190,114 @@ $(BINDIR)/vcsp-cover: vcsp/cover_worker.cpp include/cover_problem.h | $(BINDIR)
 	$(CXX) $(CXXFLAGS) -O3 $< -o $@
 
 check: $(BINDIR)/vcsp-cover
+
+vcsp: $(BINDIR)/vcsp-cover
+	python3 -m vcsp catalog --out $(VCSP_DIR)/catalog.json
+	python3 -m vcsp interfaces --out $(VCSP_DIR)/interfaces.json
+	python3 -m vcsp frontier --out $(VCSP_DIR)/frontier.json
+	python3 -m vcsp transfer --catalog $(VCSP_DIR)/catalog.json --out $(VCSP_DIR)/transfer.json
+	python3 -m vcsp local experiments/vcsp/minority.json --out $(VCSP_DIR)/minority.json
+	python3 -m vcsp local experiments/vcsp/mixed.json --out $(VCSP_DIR)/mixed.json
+	python3 -m vcsp local experiments/vcsp/coupled.json --out $(VCSP_DIR)/coupled.json
+	OPENBLAS_NUM_THREADS=1 python3 -m vcsp policy weighted --out $(VCSP_DIR)/weighted.json
+	python3 -m vcsp lower $(VCSP_DIR)/weighted.json --out $(VCSP_DIR)/lower.json
+	python3 -m vcsp policy minones --out $(VCSP_DIR)/minones.json
+	python3 -m vcsp policy signed --out $(VCSP_DIR)/signed.json
+	python3 -m vcsp policy signed --ratio 3 --residual $(VCSP_DIR)/weighted.json --out $(VCSP_DIR)/signed-3.json
+	python3 -m vcsp policy signed --ratio 6 --residual $(VCSP_DIR)/weighted.json --out $(VCSP_DIR)/signed-6.json
+
+vcsp-attained:
+	python3 -E -S -m vcsp policy weighted --prices experiments/vcsp/prices.json --out $(VCSP_DIR)/control.json
+	python3 -E -S -m vcsp lower $(VCSP_DIR)/control.json --minimize --witness tests/fixtures/vcsp/attain-3.wcnf \
+		--witness tests/fixtures/vcsp/attain-4.wcnf --witness tests/fixtures/vcsp/attain-5.wcnf \
+		--out $(VCSP_DIR)/attained.json
+	python3 -E -S verify_vcsp.py $(VCSP_DIR)/attained.json
+
+vcsp-mine: vcsp-attained
+	python3 -E -S -m vcsp mine $(VCSP_DIR)/attained.json --out $(VCSP_DIR)/mined.json
+	python3 -E -S verify_vcsp.py $(VCSP_DIR)/mined.json
+	python3 -E -S -m vcsp explain $(VCSP_DIR)/mined.json
+	python3 -E -S -m vcsp compose weighted tests/fixtures/vcsp/dirty.wcnf --library $(VCSP_DIR)/mined.json \
+		--depth 1 --out $(VCSP_DIR)/mined-chain.json
+	python3 -E -S verify_vcsp.py $(VCSP_DIR)/mined-chain.json
+	python3 -E -S -m vcsp solve $(VCSP_DIR)/control.json tests/fixtures/vcsp/dirty.wcnf \
+		--prefix $(VCSP_DIR)/mined-chain.json --audit
+
+vcsp-demo: $(BINDIR)/vcsp-cover
+	python3 -m vcsp boundary experiments/vcsp/windows.json --roles 3 3 --slots 6 8 \
+		--profile weighted --instance tests/fixtures/vcsp/port4.wcnf --out $(VCSP_DIR)/boundary.json
+	python3 -E -S verify_vcsp.py $(VCSP_DIR)/boundary.json
+	python3 -m vcsp interactive --script experiments/vcsp/session.txt
+	python3 -m vcsp refute $(VCSP_DIR)/open.json --id split --out $(VCSP_DIR)/rejected.json
+	python3 -E -S verify_vcsp.py $(VCSP_DIR)/rejected.json
+	python3 -E -S -m vcsp explain $(VCSP_DIR)/rejected.json
+	python3 -m vcsp interactive --script experiments/vcsp/counts.txt
+	python3 -m vcsp rewrite weighted tests/fixtures/vcsp/lift.wcnf --library $(VCSP_DIR)/counted.json \
+		--no-learn --depth 1 --out $(VCSP_DIR)/counted-chain.json \
+		--point '{"m":"3/2","copies":{"of":"opposite","mode":"supports","base":2},"blocks":{"of":"opposite","mode":"disjoint","cap":3,"base":"2/3"}}'
+	python3 -E -S verify_vcsp.py $(VCSP_DIR)/counted-chain.json
+	python3 -m vcsp interactive --script experiments/vcsp/impact.txt
+	python3 -m vcsp impact $(VCSP_DIR)/contact.json --point '{"m":"4/3"}' --out $(VCSP_DIR)/m-only.json
+	python3 -m vcsp impact $(VCSP_DIR)/contact.json --out $(VCSP_DIR)/discount.json \
+		--point '{"m":"4/3","singles":{"of":"single","mode":"supports","base":"9/10"}}'
+	python3 -E -S verify_vcsp.py $(VCSP_DIR)/discount.json
+	python3 -m vcsp compose weighted tests/fixtures/vcsp/contact.wcnf --library $(VCSP_DIR)/discount.json \
+		--depth 1 --out $(VCSP_DIR)/discount-chain.json
+	python3 -E -S verify_vcsp.py $(VCSP_DIR)/discount-chain.json
+	python3 -m vcsp tune experiments/vcsp/pivots.json --features 0 --out $(VCSP_DIR)/scalar.json
+	python3 -m vcsp tune experiments/vcsp/pivots.json --out $(VCSP_DIR)/tuned.json
+	python3 -E -S verify_vcsp.py $(VCSP_DIR)/tuned.json
+	python3 -m vcsp compose weighted tests/fixtures/vcsp/pivots.wcnf --library $(VCSP_DIR)/tuned.json \
+		--depth 1 --out $(VCSP_DIR)/tuned-chain.json
+	python3 -E -S verify_vcsp.py $(VCSP_DIR)/tuned-chain.json
+	python3 -m vcsp tune experiments/vcsp/branches.json --depth 2 --limit 2000 --out $(VCSP_DIR)/branches.json
+	python3 -E -S verify_vcsp.py $(VCSP_DIR)/branches.json
+	python3 -m vcsp compose weighted tests/fixtures/vcsp/dirty.wcnf --library $(VCSP_DIR)/branches.json \
+		--depth 1 --out $(VCSP_DIR)/branches-chain.json
+	python3 -E -S verify_vcsp.py $(VCSP_DIR)/branches-chain.json
+	python3 -m vcsp rewrite minones tests/fixtures/vcsp/chain.cnf --depth 1 \
+		--library $(VCSP_DIR)/project.json --no-learn --out $(VCSP_DIR)/chain-minones.json
+	python3 -E -S verify_vcsp.py $(VCSP_DIR)/chain-minones.json
+	python3 -m vcsp window weighted tests/fixtures/vcsp/tails.wcnf --roles 3 3 --slots 6 8 --dirty 2 \
+		--out $(VCSP_DIR)/window.json
+	python3 -E -S verify_vcsp.py $(VCSP_DIR)/window.json
+	python3 -m vcsp discover weighted tests/fixtures/vcsp/lift.wcnf --private 1 --private 2 --port 3 \
+		--depth 2 --out $(VCSP_DIR)/lift.json
+	python3 -m vcsp transport $(VCSP_DIR)/lift.json --pair-limit 4 --instance tests/fixtures/vcsp/chain.wcnf \
+		--out $(VCSP_DIR)/transport.json
+	python3 -E -S verify_vcsp.py $(VCSP_DIR)/transport.json
+	python3 -m vcsp rewrite weighted tests/fixtures/vcsp/lift.wcnf --slots 2 --limit 2000 \
+		--export $(VCSP_DIR)/learned.json --out $(VCSP_DIR)/rewrite.json
+	python3 -E -S verify_vcsp.py $(VCSP_DIR)/rewrite.json
+	python3 -m vcsp compose weighted tests/fixtures/vcsp/ports.wcnf --library obj/vcsp/manual.json \
+		--depth 2 --point '{"m":"3/2"}' --out $(VCSP_DIR)/combined.json
+	python3 -m vcsp reduce weighted tests/fixtures/vcsp/chain.wcnf --pin 1 --slots 2 --private 1 \
+		--out $(VCSP_DIR)/chain.json
+	python3 -E -S verify_vcsp.py $(VCSP_DIR)/combined.json
+	python3 -E -S verify_vcsp.py $(VCSP_DIR)/chain.json
+
+check-vcsp: $(BINDIR)/vcsp-cover
+	python3 -m unittest discover -s tests -p 'test_vcsp*.py' -v
+
+check-vcsp-blind:
+	python3 tests/vcsp_blind.py --out $(VCSP_DIR)/blind
+
+vcsp-experiment: $(BINDIR)/vcsp-cover
+	python3 -m vcsp experiment --long --out $(VCSP_DIR)/experiment
+
+vcsp-counterexamples:
+	python3 -E -S tests/vcsp_counterexamples.py --out $(VCSP_DIR)/counterexamples
+
+check-vcsp-long: check-vcsp vcsp vcsp-attained vcsp-demo certificate-minones vcsp-experiment
+	python3 -E -S tests/vcsp_counterexamples.py --source $(VCSP_DIR)/transfer.json \
+		--policies $(VCSP_DIR) --out $(VCSP_DIR)/counterexamples
+	python3 tests/vcsp_blind.py --legacy --out $(VCSP_DIR)/blind
+	python3 tests/vcsp_conflicts.py --count 2000 --seed 681 $(VCSP_DIR)/minones.json
+	python3 tests/vcsp_signed.py --count 300 --seed 321 $(VCSP_DIR)/signed-3.json $(VCSP_DIR)/signed-6.json
+	python3 tests/vcsp_offers.py --count 300 --seed 294 $(VCSP_DIR)/weighted.json
+	python3 tests/vcsp_directed.py --count 6000 --seed 249 $(VCSP_DIR)/weighted.json
+	python3 tests/vcsp_incidences.py --count 1000 --seed 565 $(VCSP_DIR)/weighted.json
+	python3 tests/vcsp_stress.py --count 3000 --seed 247 $(VCSP_DIR)/weighted.json \
+		$(VCSP_DIR)/signed.json $(VCSP_DIR)/signed-3.json $(VCSP_DIR)/signed-6.json $(VCSP_DIR)/minones.json
+
+.PHONY: vcsp vcsp-attained vcsp-mine vcsp-demo vcsp-counterexamples check-vcsp check-vcsp-blind vcsp-experiment check-vcsp-long

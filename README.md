@@ -10,7 +10,8 @@ local strategies for **Min-Ones 3-SAT**.
 See the [development plan for stages 1–5](docs/research/research-prover-roadmap.md),
 the [synthesis guide for stages 6–10](search/SYNTHESIS.md), the
 [synthesis roadmap](docs/research/research-prover-synthesis-roadmap.md),
-and the [research notes and proofs](docs/research/README.md).
+the [Boolean VCSP roadmap for stages 11–20](docs/research/research-prover-vcsp-roadmap.md) and the
+[research notes and proofs](docs/research/README.md).
 
 ## Build and run
 
@@ -30,6 +31,59 @@ It accepts 470 strategy leaves and two analytic branching vectors at
 `q = 13803/10000 < √2`, without imported Xiao lemmas. With the polynomial
 matching terminal this yields `O*(1.3803^m)` for the stated weighted model.
 See [the bottleneck report](docs/bottleneck.md) for formulas and bounds.
+
+## Boolean VCSP (stages 11–20)
+
+The [VCSP guide](vcsp/README.md) covers local discovery, interactive
+rules, iterative rewrites, structural queries and three executable
+profiles. [Weighted analysis](vcsp/WEIGHTED.md) derives a policy at
+**`O*(1.297386698494^m)`**. The checker rebuilds the incidence bounds
+from the supported operations and path conditions. The search uses all
+99 strict pair reductions and learns formulas with two opaque tails.
+This policy imports no entries from the Priority lemma registry.
+[A two-clause example](vcsp/README.md#transfer) runs the same rewrite
+through all three semantics and produces the Min-Ones counterexample.
+[Negative queries](vcsp/README.md#boundary) turn failed matches into
+bounds on the number of external occurrences. [Two-position
+projections](vcsp/OFFERS.md) simplify the remaining problem iteratively.
+[Three concrete inputs](vcsp/WEIGHTED.md#attained) put the optimum
+within `1e-12` of this base for the same decisions, four counters and
+per-step inequalities. They enter only after synthesis.
+[Learning from an execution](vcsp/BRANCHES.md) extracts the variables
+of a trace, re-synthesizes conditional rewrites with independent weights
+and tails, and applies the resulting rule to another input.
+[Concrete counterexamples](vcsp/README.md#refute) show which optimum
+a missing branch loses, with all applicability conditions checked again.
+[Counting local configurations](vcsp/COUNTS.md) shows how the search
+chooses a different pivot after deriving a feature from candidate outputs.
+[Min-Ones analysis](vcsp/MINONES.md) explains how iterating local
+covers yields `O*(2.732050807569^k)` without a SAT oracle.
+[Signed analysis](vcsp/SIGNED.md) reuses the full Weighted certificate
+and recovers `O*(1.512876396865^m)` at penalty ratio 3.
+
+```sh
+make vcsp
+make vcsp-demo
+make vcsp-mine  # includes vcsp-attained, uses given prices and the standard library
+python3 -E -S -m vcsp explain obj/vcsp/mined.json --id trace-2
+make vcsp-counterexamples  # independently reproduce cost failures in the transfer table
+python3 -E -S verify_vcsp.py obj/vcsp/weighted.json --policy weighted
+python3 -E -S verify_vcsp.py obj/vcsp/frontier.json
+python3 -E -S verify_vcsp.py obj/vcsp/boundary.json
+python3 -m vcsp tune experiments/vcsp/pivots.json --out obj/vcsp/tuned.json
+python3 -E -S verify_vcsp.py obj/vcsp/tuned.json
+python3 -m vcsp solve obj/vcsp/minones.json tests/fixtures/vcsp/chain.cnf \
+    --prefix obj/vcsp/chain-minones.json --audit
+python3 -m vcsp solve obj/vcsp/weighted.json tests/fixtures/priority/mixed-g5.wcnf --audit
+python3 -m vcsp solve obj/vcsp/signed.json tests/fixtures/signed/example.gates --audit
+python3 -m vcsp solve obj/vcsp/signed-3.json tests/fixtures/vcsp/linked.gates --audit
+python3 -m vcsp solve obj/vcsp/minones.json tests/fixtures/minones/coupled.cnf --k 3 --audit
+```
+
+Use `make check-vcsp` for the short tests and `make check-vcsp-long`
+for isolated synthesis, replay, ablations and exhaustive comparisons
+on small generated instances. The scope of a local identity, a proof
+about one instance and a global policy are reported separately.
 
 ## Strategy synthesis (v3)
 
