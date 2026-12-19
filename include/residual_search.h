@@ -46,10 +46,38 @@ struct Proof {
     std::shared_ptr<const Fold> fold;
     std::optional<Guard> guard;
 };
+std::size_t proof_size(const Proof &proof);
 
 // Search the declared template; the explicit baseline remains a candidate.
 Proof search(const TemplateCase &item, const CostTable &costs, unsigned depth, bool folds = false);
+Proof search_seeded(const Formula &formula, const CostTable &costs, unsigned depth,
+                    bool folds, int pivot, const Clause *rare);
 Proof search(const Formula &formula, const CostTable &costs, unsigned depth, bool grouped = true);
+
+// Independent permissions for the synthesis language. Depth counts additional
+// branch levels below the first action, as in the interactive command.
+struct LocalActions {
+    bool assign_both = true;
+    bool minority = true;
+    bool group_cover = true;
+    bool fold = false;
+};
+std::optional<Proof> search_local(const Formula &formula, const CostTable &costs,
+                                  unsigned depth, LocalActions actions);
+
+// Each strategy includes its input snapshot. Both prices use the caller's
+// exact CostTable unit, costs.weight({0}). Clause IDs survive permutations.
+struct TailEvaluation {
+    Id clause;
+    Proof empty, nonempty;
+    Cost empty_cost, nonempty_cost;
+};
+std::vector<TailEvaluation> empty_divisions(const Formula &formula, const CostTable &costs,
+                                             unsigned depth);
+// A closed variable cannot occur in an opaque tail. Its occurrences in
+// other clauses are accounted for when it is first exposed.
+void neighbour_divisions(const Formula &formula, const std::vector<ExposureDegree> &degrees,
+                         const std::function<void(Id, const TailChoice &, Formula)> &visit);
 // Among possible shape splits, retain the one with least worst child cost.
 std::optional<TailSplit> empty_divide(const Formula &formula, const CostTable &costs,
                                       unsigned depth);

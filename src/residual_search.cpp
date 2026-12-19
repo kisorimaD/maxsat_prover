@@ -2,6 +2,7 @@
 #include "group_cover.h"
 
 #include <algorithm>
+#include <climits>
 #include <cstdlib>
 #include <stdexcept>
 
@@ -111,6 +112,13 @@ bool CostTable::accepts(const Vector &vector) const
            !(terms[0] < weight(vector));
 }
 
+std::size_t proof_size(const Proof &proof)
+{
+    std::size_t size = 1;
+    for (const auto &edge : proof.alternatives) size += proof_size(*edge.proof);
+    return size;
+}
+
 namespace {
 std::vector<Transition> branch(const Formula &formula, int pivot, const Clause *minority)
 {
@@ -128,10 +136,12 @@ class Search {
     bool try_tail_subsets;
     bool grouped;
     bool folds;
+    bool assign_both = true, minority = true;
+    bool catalog = false;
 
     static Proof node(const char *kind, const Formula &formula, int pivot = 0)
     {
-        return {kind, formula, pivot, {}, {}};
+        return {kind, formula, pivot, {}, {}, {}, {}};
     }
 
     Alternative descend(Transition step, unsigned depth, std::vector<int> rows = {}) const
@@ -226,7 +236,8 @@ class Search {
             // `call` is a valid stop after progress, but cannot compete with
             // real branches when choosing the root strategy of a manual case.
             auto cost = costs.price(candidate, m);
-            if ((root && best.kind == "call") || cost < best_cost)
+            if ((root && best.kind == "call") || cost < best_cost ||
+                (catalog && !(best_cost < cost) && proof_size(candidate) < proof_size(best)))
             {
                 best = std::move(candidate);
                 best_cost = std::move(cost);
@@ -234,10 +245,10 @@ class Search {
         };
         for (const auto &[id, occ] : occurrences(formula))
         {
-            consider(branching(formula, id, nullptr, depth - 1));
-            if (occ.negative.size() == 1 && occ.negative[0]->literals.size() > 1)
+            if (assign_both) consider(branching(formula, id, nullptr, depth - 1));
+            if (minority && occ.negative.size() == 1 && occ.negative[0]->literals.size() > 1)
                 minority_candidates(formula, id, *occ.negative[0], depth - 1, consider);
-            if (occ.positive.size() == 1 && occ.positive[0]->literals.size() > 1)
+            if (minority && occ.positive.size() == 1 && occ.positive[0]->literals.size() > 1)
                 minority_candidates(formula, -id, *occ.positive[0], depth - 1, consider);
         }
         return best;
@@ -248,19 +259,50 @@ public:
                     bool folds = false)
         : costs(costs), try_tail_subsets(try_tail_subsets), grouped(grouped), folds(folds) {}
 
+    Search(const CostTable &costs, LocalActions actions)
+        : costs(costs), try_tail_subsets(actions.group_cover), grouped(actions.group_cover),
+          folds(false), assign_both(actions.assign_both), minority(actions.minority), catalog(true) {}
+
     Proof run(const Formula &formula, Proof best, unsigned depth) const
     {
+        if (catalog && !grouped) return best;
         std::vector<int> ids;
         for (const auto &entry : occurrences(formula)) ids.push_back(entry.first);
         if (ids.empty() || ids.size() > MAX_GROUP_VARIABLES) return best;
         auto retained = undominated_rows(formula, ids);
+        // Different assignments may guarantee exactly the same clauses.
+        // A signed product containing *any* member of that equivalence
+        // class covers its representative, even if the representative is
+        // absent. The v1/v2 enumeration keeps its historical tie breaking.
+        std::vector<int> representative(1u << ids.size(), -1);
+        for (std::size_t i = 0; i < retained.size(); ++i)
+            representative[retained[i]] = static_cast<int>(i);
+        if (catalog)
+        {
+            std::vector<std::vector<Id>> guarantees(representative.size());
+            for (std::size_t row = 0; row < representative.size(); ++row)
+                for (const auto &clause : formula.clauses)
+                    for (int lit : clause.literals)
+                    {
+                        auto bit = std::lower_bound(ids.begin(), ids.end(), std::abs(lit)) - ids.begin();
+                        if (bool(row & (1u << bit)) == (lit > 0))
+                        {
+                            guarantees[row].push_back(clause.id);
+                            break;
+                        }
+                    }
+            for (std::size_t row = 0; row < representative.size(); ++row)
+                for (std::size_t i = 0; i < retained.size(); ++i)
+                    if (guarantees[row] == guarantees[retained[i]])
+                        representative[row] = static_cast<int>(i);
+        }
         std::vector<WeightedGroup> candidates;
         std::vector<Alternative> alternatives;
         auto consider_group = [&](const std::vector<int> &rows) {
             if (rows.size() == (1u << ids.size())) return; // the identity substitution
             std::vector<int> coverage;
-            for (std::size_t i = 0; i < retained.size(); ++i)
-                if (std::binary_search(rows.begin(), rows.end(), retained[i])) coverage.push_back(i);
+            for (int row : rows)
+                if (representative[row] >= 0) coverage.push_back(representative[row]);
             if (coverage.empty()) return;
             auto alt = descend(materialize_group_residual(formula, ids, rows), depth, rows);
             if (!alt.decrease)
@@ -268,31 +310,37 @@ public:
                 const auto drops = branching_vector(*alt.proof);
                 if (std::find(drops.begin(), drops.end(), 0) != drops.end()) return;
             }
-            candidates.push_back({std::move(coverage), costs.price(*alt.proof, formula.clauses.size())});
+            candidates.push_back({std::move(coverage), costs.price(*alt.proof, formula.clauses.size()),
+                                  catalog ? proof_size(*alt.proof) : 0});
             alternatives.push_back(std::move(alt));
         };
         if (grouped) enumerate_substitution_groups(ids.size(), consider_group);
         else for (int row : retained) consider_group({row});
-        if (auto cover = minimum_group_cover(static_cast<int>(retained.size()), candidates);
-            cover && cover->weight < costs.price(best, formula.clauses.size()))
+        if (auto cover = minimum_group_cover(static_cast<int>(retained.size()), candidates))
         {
-            best = node("cover", formula);
-            best.variables = std::move(ids);
-            for (int group : cover->groups) best.alternatives.push_back(alternatives.at(group));
+            const auto price = costs.price(best, formula.clauses.size());
+            std::size_t size = 1;
+            for (int group : cover->groups) size += candidates.at(group).nodes;
+            if (cover->weight < price || (catalog && (best.kind == "call" ||
+                    (!(price < cover->weight) && size < proof_size(best)))))
+            {
+                best = node("cover", formula);
+                best.variables = std::move(ids);
+                for (int group : cover->groups) best.alternatives.push_back(alternatives.at(group));
+            }
         }
         return best;
     }
 
-    Proof run(const TemplateCase &item, unsigned depth) const
+    Proof seeded(const Formula &formula, unsigned depth, int pivot, const Clause *rare) const
     {
-        const auto &formula = item.formula;
         if (auto fast = accelerate(formula, depth))
         {
             // A guard alone proves rank progress, but the dispatcher also
             // requires progress in m at every induction call.
             if (costs.accepts(branching_vector(*fast))) return std::move(*fast);
         }
-        return run(formula, branching(formula, 1, item.balanced ? nullptr : &formula.clauses.at(2), depth), depth);
+        return run(formula, branching(formula, pivot, rare, depth), depth);
     }
 
     Proof run(const Formula &formula, unsigned depth) const
@@ -310,35 +358,84 @@ public:
         }
         return run(formula, continue_on(formula, depth + 1, true), depth);
     }
+
+    std::optional<Proof> local(const Formula &formula, unsigned depth, bool allow_fold) const
+    {
+        // The caller supplies a normalized neighbourhood. An uncovered root
+        // is not an induction call, even if every legal branch costs > 1.
+        auto best = run(formula, depth);
+        const auto m = formula.clauses.size();
+        if (allow_fold)
+            for (auto fold : fold_candidates(formula))
+            {
+                auto step = apply_fold(formula, fold);
+                if (!step.decrease) continue;
+                auto candidate = reduction("fold", formula, 0, std::move(step), depth);
+                candidate.fold = std::make_shared<Fold>(std::move(fold));
+                auto a = costs.price(candidate, m), b = costs.price(best, m);
+                if (best.kind == "call" || a < b || (!(b < a) && proof_size(candidate) < proof_size(best)))
+                    best = std::move(candidate);
+            }
+        if (best.kind == "call") return {};
+        return best;
+    }
 };
 } // namespace
 
-Proof search(const TemplateCase &item, const CostTable &costs, unsigned depth, bool folds)
+Proof search_seeded(const Formula &formula, const CostTable &costs, unsigned depth,
+                    bool folds, int pivot, const Clause *rare)
 {
-    return Search(costs, false, true, folds).run(item, depth);
+    return Search(costs, false, true, folds).seeded(formula, depth, pivot, rare);
 }
 Proof search(const Formula &formula, const CostTable &costs, unsigned depth, bool grouped)
 {
     return Search(costs, grouped, grouped).run(formula, depth);
 }
 
-std::optional<TailSplit> empty_divide(const Formula &formula, const CostTable &costs,
-                                      unsigned depth)
+std::optional<Proof> search_local(const Formula &formula, const CostTable &costs,
+                                  unsigned depth, LocalActions actions)
 {
-    std::optional<TailSplit> best;
-    Cost best_cost;
+    return Search(costs, actions).local(formula, depth, actions.fold);
+}
+
+std::vector<TailEvaluation> empty_divisions(const Formula &formula, const CostTable &costs,
+                                             unsigned depth)
+{
+    std::vector<TailEvaluation> result;
     for (std::size_t i = 0; i < formula.clauses.size(); ++i)
         if (auto children = split_tail(formula, i))
         {
-            auto empty_cost = costs.price(search(children->first, costs, depth), formula.clauses.size());
-            auto nonempty_cost = costs.price(search(children->second, costs, depth), formula.clauses.size());
-            auto worst = std::max(empty_cost, nonempty_cost);
-            if (!best || worst < best_cost)
-            {
-                best_cost = std::move(worst);
-                best = std::move(children);
-            }
+            auto empty = search(children->first, costs, depth);
+            auto nonempty = search(children->second, costs, depth);
+            auto a = costs.price(empty, formula.clauses.size());
+            auto b = costs.price(nonempty, formula.clauses.size());
+            result.push_back({formula.clauses[i].id, std::move(empty), std::move(nonempty),
+                              std::move(a), std::move(b)});
         }
-    return best;
+    return result;
+}
+
+void neighbour_divisions(const Formula &formula, const std::vector<ExposureDegree> &degrees,
+                         const std::function<void(Id, const TailChoice &, Formula)> &visit)
+{
+    auto stats = occurrences(formula);
+    int last = stats.empty() ? 0 : stats.rbegin()->first;
+    if (last == INT_MAX) throw std::overflow_error("no fresh variable");
+    for (std::size_t i = 0; i < formula.clauses.size(); ++i)
+        if (formula.clauses[i].tails.size() == 1)
+            refine_tail(formula, i, last + 1, degrees, [&](const TailChoice &choice, Formula child) {
+                visit(formula.clauses[i].id, choice, std::move(child));
+            });
+}
+
+std::optional<TailSplit> empty_divide(const Formula &formula, const CostTable &costs,
+                                      unsigned depth)
+{
+    auto options = empty_divisions(formula, costs, depth);
+    if (options.empty()) return std::nullopt;
+    const auto best = std::min_element(options.begin(), options.end(), [](const auto &a, const auto &b) {
+        return std::max(a.empty_cost, a.nonempty_cost) < std::max(b.empty_cost, b.nonempty_cost);
+    });
+    return TailSplit{std::move(best->empty.formula), std::move(best->nonempty.formula)};
 }
 } // namespace weighted

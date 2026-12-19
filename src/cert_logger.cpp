@@ -16,106 +16,13 @@ constexpr char refined_profile[] = "bounded-degree-refinement-v1";
 using namespace json;
 } // namespace
 
-namespace json {
-void choice(std::ostream &out, const TailChoice &value)
-{
-    if (value.positive)
-    {
-        out << "{\"degrees\":[" << value.positive << ',' << value.negative
-            << "],\"placements\":";
-        integers(out, value.placements);
-        out << '}';
-    }
-    else out << "\"empty\"";
-}
-
-void expression(std::ostream &out, const Weight &weight)
-{
-    if (weight.kind == Weight::constant)
-        out << "{\"integer\":\"" << weight.value << "\"}";
-    else if (weight.kind == Weight::symbol)
-        out << "{\"input\":" << weight.parameter << '}';
-    else
-    {
-        const char *op = weight.kind == Weight::sum ? "sum" :
-                         weight.kind == Weight::minimum ? "min" : "max";
-        out << "{\"" << op << "\":[";
-        for (std::size_t i = 0; i < weight.args.size(); ++i)
-        {
-            if (i) out << ',';
-            expression(out, weight.args[i]);
-        }
-        out << "]}";
-    }
-}
-
-void formula(std::ostream &out, const Formula &value)
-{
-    out << "{\"next_id\":" << value.next_id << ",\"clauses\":[";
-    for (std::size_t i = 0; i < value.clauses.size(); ++i)
-    {
-        if (i) out << ',';
-        const auto &clause = value.clauses[i];
-        out << "{\"id\":" << clause.id << ",\"literals\":";
-        integers(out, clause.literals);
-        out << ",\"tails\":[";
-        for (std::size_t j = 0; j < clause.tails.size(); ++j)
-        {
-            if (j) out << ',';
-            const auto &tail = clause.tails[j];
-            out << "{\"id\":" << tail.id << ",\"kind\":\""
-                << (tail.nonempty ? "nonempty" : "any") << "\"}";
-        }
-        out << "],\"weight\":";
-        expression(out, clause.weight);
-        out << '}';
-    }
-    out << "]}";
-}
-
-} // namespace json
-
 namespace {
-void proof(std::ostream &out, const Proof &node)
-{
-    out << "{\"kind\":\"" << node.kind << "\",\"formula\":";
-    formula(out, node.formula);
-    if (node.pivot) out << ",\"pivot\":" << node.pivot;
-    if (node.kind == "cover")
-    {
-        out << ",\"variables\":";
-        integers(out, node.variables);
-    }
-    if (node.kind != "call")
-    {
-        out << ",\"alternatives\":[";
-        for (std::size_t i = 0; i < node.alternatives.size(); ++i)
-        {
-            if (i) out << ',';
-            const auto &alt = node.alternatives[i];
-            out << "{\"offset\":";
-            expression(out, alt.offset);
-            out << ",\"decrease\":" << alt.decrease;
-            if (node.kind == "cover")
-            {
-                out << ",\"rows\":";
-                integers(out, alt.rows);
-            }
-            out << ",\"proof\":";
-            proof(out, *alt.proof);
-            out << '}';
-        }
-        out << ']';
-    }
-    out << '}';
-}
-
 void coverage(std::ostream &out, const BalancedCoverage &node)
 {
     if (!node.inspected_clause)
     {
         out << "{\"kind\":\"strategy\",\"proof\":";
-        proof(out, node.proof);
+        strategy(out, node.proof);
         out << '}';
         return;
     }
@@ -202,7 +109,7 @@ int generate_certificate(std::istream &input, std::ostream &log, std::ostream &d
             integers(records, item.placements);
         }
         records << ",\"proof\":";
-        proof(records, strategy);
+        json::strategy(records, strategy);
         records << "}\n";
     }
     if (unresolved)

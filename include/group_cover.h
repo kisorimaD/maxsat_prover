@@ -14,6 +14,7 @@ void enumerate_substitution_groups(
 struct WeightedGroup {
     std::vector<int> coverage; // indices in the undominated assignment universe
     weighted::Cost weight;    // branching cost, not a clause weight
+    std::size_t nodes = 0;    // optional additive tie-break for synthesized proofs
 };
 
 struct GroupCover {

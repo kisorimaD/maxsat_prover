@@ -7,6 +7,23 @@
 #include <map>
 #include <stdexcept>
 
+namespace {
+struct GroupPrice {
+    weighted::Cost weight;
+    std::size_t nodes = 0;
+
+    bool operator<(const GroupPrice &b) const
+    {
+        return weight < b.weight || (!(b.weight < weight) && nodes < b.nodes);
+    }
+
+    GroupPrice operator+(const GroupPrice &b) const
+    {
+        return {weight + b.weight, nodes + b.nodes};
+    }
+};
+} // namespace
+
 void enumerate_substitution_groups(
     int variable_count,
     const std::function<void(const std::vector<int>&)> &visit)
@@ -51,10 +68,9 @@ void enumerate_substitution_groups(
 std::optional<GroupCover> minimum_group_cover(int assignment_count,
                                               const std::vector<WeightedGroup> &candidates)
 {
-    using weighted::Cost;
     if (assignment_count < 0)
         throw std::invalid_argument("invalid cover size");
-    std::vector<cover::Candidate<Cost>> choices;
+    std::vector<cover::Candidate<GroupPrice>> choices;
     for (int i = 0; i < (int)candidates.size(); ++i)
     {
         cover::RowSet rows(assignment_count);
@@ -64,11 +80,11 @@ std::optional<GroupCover> minimum_group_cover(int assignment_count,
                 throw std::invalid_argument("group coverage outside assignment universe");
             rows.set(row);
         }
-        choices.push_back({std::move(rows), candidates[i].weight, i});
+        choices.push_back({std::move(rows), {candidates[i].weight, candidates[i].nodes}, i});
     }
     auto best = cover::minimum(assignment_count, choices);
     if (!best) return std::nullopt;
-    return GroupCover{best->price, std::move(best->actions)};
+    return GroupCover{best->price.weight, std::move(best->actions)};
 }
 
 std::vector<ScenarioCover> pareto_group_covers(int rows, std::size_t scenarios,

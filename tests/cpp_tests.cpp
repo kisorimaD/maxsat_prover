@@ -114,6 +114,68 @@ void test_expose_nonempty_tail()
     assert(count > 1);
 }
 
+void test_local_positions()
+{
+    using namespace weighted;
+    auto root = root_formula(3, 1, false);
+    auto target = parse_target("13803/10000");
+    CostTable prices(target, 4);
+    auto original = search_local(root, prices, 0, {});
+    assert(original && !prices.accepts(branching_vector(*original)));
+    assert(!search_local(root, prices, 0, {false, false, false, false}));
+    for (int permutation = 0; permutation < 2; ++permutation)
+    {
+        auto choices = empty_divisions(root, prices, 0);
+        assert(choices.size() == 4);
+        for (const auto &choice : choices)
+        {
+            assert(choice.empty_cost < prices.weight({0}));
+            assert(choice.empty_cost.a == prices.weight(choice.clause == 4 ?
+                                                       Vector{4, 1} : Vector{3, 2}).a);
+            assert(prices.weight({0}) < choice.nonempty_cost);
+            assert(choice.empty_cost.a == prices.weight(branching_vector(choice.empty)).a);
+            assert(choice.nonempty_cost.a == prices.weight(branching_vector(choice.nonempty)).a);
+            for (const auto &c : choice.empty.formula.clauses)
+                assert(c.weight.parameter == c.id && (c.id == choice.clause) == c.tails.empty());
+        }
+        // All worst costs tie here. The old command picks the first position.
+        auto chosen = empty_divide(root, prices, 0);
+        assert(chosen && chosen->first.clauses.front().tails.empty());
+        std::map<Id, int> counts;
+        neighbour_divisions(root, {{1,2}, {2,1}, {2,2}, {3,1}, {1,3}},
+            [&](Id id, const TailChoice &choice, const Formula &child) {
+                if (!choice.positive) return;
+                ++counts[id];
+                if (id == 4)
+                {
+                    CostTable table(target, child.clauses.size());
+                    auto proof = search_local(child, table, 0, {});
+                    assert(proof && table.accepts(branching_vector(*proof)));
+                }
+            });
+        for (Id id = 1; id <= 4; ++id) assert(counts.at(id) == 66);
+        auto prefix = [&](std::size_t limit) {
+            std::vector<std::vector<int>> result;
+            refine_tail(root, 0, 2, {{1,2}, {2,1}, {2,2}, {3,1}, {1,3}},
+                [&](const TailChoice &c, Formula) {
+                    result.push_back(c.placements);
+                    result.back().push_back(c.positive);
+                    result.back().push_back(c.negative);
+                }, limit);
+            return result;
+        };
+        auto complete = prefix(68);
+        assert(complete.size() == 67);
+        for (auto k : {0, 1, 21, 66, 67})
+        {
+            auto part = prefix(k);
+            assert(part.size() == static_cast<std::size_t>(k));
+            assert(equal(part.begin(), part.end(), complete.begin()));
+        }
+        reverse(root.clauses.begin(), root.clauses.end());
+    }
+}
+
 void test_group_cover()
 {
     const int expected[] = {1, 3, 11, 49, 257};
@@ -134,6 +196,8 @@ void test_group_cover()
     assert(cover && cover->groups == vector<int>({0, 1}) && cover->weight.a == 70);
     assert(!minimum_group_cover(3, {}));
     assert(minimum_group_cover(0, {})->groups.empty());
+    auto shorter = minimum_group_cover(1, {{{0}, {1, 0}, 6}, {{0}, {1, 0}, 3}});
+    assert(shorter && shorter->groups == vector<int>({1}));
 }
 
 void test_measure()
@@ -240,6 +304,7 @@ int main(int argc, char **argv)
     test_minones();
     test_weighted_cnf();
     test_expose_nonempty_tail();
+    test_local_positions();
     test_group_cover();
     test_measure();
     test_scenarios();

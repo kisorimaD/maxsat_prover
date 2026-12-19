@@ -119,3 +119,13 @@ visualize: $(EXE)
 	python3 visualize.py $(PRIORITY_DIR)/proof.jsonl --html $(PRIORITY_DIR)/index.html
 
 .PHONY: visualize
+
+# Standalone synthesis worker. Deliberately omit the v1/v2 dispatchers.
+LOCAL_OBJECTS = $(addprefix $(BINDIR)/,cnf.o reductions.o block.o residual_search.o group_cover.o measure.o cert_json.o)
+$(BINDIR)/local-worker: search/local_worker.cpp $(LOCAL_OBJECTS)
+	$(CXX) $(CXXFLAGS) -O3 $^ -o $@ $(LDFLAGS)
+
+all check: $(BINDIR)/local-worker
+$(BINDIR)/finite-worker: search/finite_worker.cpp | $(BINDIR)
+	$(CXX) $(CXXFLAGS) -O3 $< -o $@
+all check: $(BINDIR)/finite-worker

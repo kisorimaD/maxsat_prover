@@ -3,6 +3,7 @@
 #include <boost/multiprecision/cpp_int.hpp>
 #include <cstddef>
 #include <functional>
+#include <limits>
 #include <map>
 #include <optional>
 #include <utility>
@@ -66,6 +67,7 @@ struct Reduction {
     Transition step;
 };
 std::optional<Reduction> reduce_first(const Formula &formula);
+void add_input(Formula &formula, std::vector<int> literals);
 Formula root_formula(unsigned positive, unsigned negative, bool minority_unit);
 Transition materialize_group_residual(const Formula &formula, const std::vector<int> &ids,
                                       const std::vector<int> &rows);
@@ -89,10 +91,12 @@ struct ExposureDegree {
     int positive, negative;
     bool singleton = false;  // the sole negative occurrence is a unit clause
 };
-// Visit the empty-tail case (if possible) and all placements for the given signed degrees.
+// Visit the empty-tail case (if possible) and all signed placements. A
+// bounded prefix is useful for interrupted searches, never as a partition.
 void refine_tail(const Formula &formula, std::size_t clause_index, int variable,
                  const std::vector<ExposureDegree> &degrees,
-                 const std::function<void(const TailChoice &, Formula)> &visit);
+                 const std::function<void(const TailChoice &, Formula)> &visit,
+                 std::size_t limit = std::numeric_limits<std::size_t>::max());
 // Certified (2,2) dispatcher: the higher-degree cases have been excluded.
 void refine_balanced_tail(const Formula &formula, std::size_t clause_index, int variable,
                           const std::function<void(const TailChoice &, Formula)> &visit);
