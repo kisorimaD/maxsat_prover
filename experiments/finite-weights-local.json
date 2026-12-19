@@ -1,0 +1,14 @@
+{
+  "profile": "weighted-synthesis-v3",
+  "domain": {"kind":"finite","variables":[2,3],"weights":[1,2],"repeats":true,"clauses":[1,2,3,4,5]},
+  "mode": "optimize",
+  "target": "13803/10000",
+  "measure": "m",
+  "predicates": [
+    {"scope": "exists-variable", "field": "degree", "op": ">=", "values": [4]}
+  ],
+  "select": ["first","max-degree"],
+  "inspect": ["empty-tail","expose-neighbour"],
+  "actions": ["assign-both","group-cover","fold"],
+  "limits": {"tests":1,"inspections":2,"branch_depth":1,"variables":3,"states":750000}
+}

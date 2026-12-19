@@ -129,3 +129,23 @@ all check: $(BINDIR)/local-worker
 $(BINDIR)/finite-worker: search/finite_worker.cpp | $(BINDIR)
 	$(CXX) $(CXXFLAGS) -O3 $< -o $@
 all check: $(BINDIR)/finite-worker
+
+SYNTHESIS_DIR = $(BINDIR)/synthesis
+synthesis-triples: $(BINDIR)/local-worker
+	python3 -m search.synthesize --config experiments/weighted-triples.json --out $(SYNTHESIS_DIR)/triples
+	python3 -m search.synthesize --config experiments/weighted-triples.json --out $(SYNTHESIS_DIR)/triples-fit \
+		--refit-from $(SYNTHESIS_DIR)/triples/proof.jsonl
+
+synthesis: all synthesis-triples
+	python3 -m search.synthesize --config experiments/weighted-31.json --out $(SYNTHESIS_DIR)/31
+	python3 -m search.synthesize --config experiments/weighted-22.json --out $(SYNTHESIS_DIR)/22
+	python3 -m search.synthesize --config experiments/weighted-root.json --out $(SYNTHESIS_DIR)/root
+	python3 -m search.synthesize --config experiments/weighted-root-matching.json --out $(SYNTHESIS_DIR)/root-matching
+	python3 -m search.synthesize --config experiments/finite-3.json --out $(SYNTHESIS_DIR)/finite-3
+	python3 -m search.synthesize --config experiments/finite-small.json --out $(SYNTHESIS_DIR)/small
+	python3 -m search.synthesize --config experiments/minones-coupled.json --out $(SYNTHESIS_DIR)/coupled
+
+check-synthesis: all $(TEST_EXE)
+	./$(TEST_EXE)
+	python3 -m unittest discover -s tests -p 'test_synthesis*.py' -v
+

@@ -1,0 +1,12 @@
+{
+  "profile": "weighted-synthesis-v3",
+  "domain": {"kind":"finite","variables":[3]},
+  "mode": "optimize",
+  "target": "13803/10000",
+  "measure": "m",
+  "predicates": [],
+  "select": ["max-degree"],
+  "inspect": ["expose-neighbour"],
+  "actions": ["assign-both","group-cover","fold"],
+  "limits": {"tests":0,"inspections":2,"branch_depth":1,"variables":3,"states":1000000}
+}

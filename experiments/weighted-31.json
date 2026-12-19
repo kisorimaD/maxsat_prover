@@ -1,0 +1,12 @@
+{
+  "profile": "weighted-synthesis-v3",
+  "domain": {"kind": "template", "positive": 3, "negative": 1,
+             "neighbours": [[2, 1], [2, 2], [3, 1]]},
+  "target": "13803/10000",
+  "measure": "m",
+  "predicates": [],
+  "select": ["first", "max-degree"],
+  "inspect": ["empty-tail", "expose-neighbour"],
+  "actions": ["assign-both", "minority", "group-cover"],
+  "limits": {"tests": 0, "inspections": 2, "branch_depth": 0, "variables": 4}
+}

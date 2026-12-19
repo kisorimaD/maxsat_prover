@@ -1,0 +1,18 @@
+{
+  "profile": "weighted-synthesis-v3",
+  "domain": {"kind": "symbolic"},
+  "target": "13803/10000",
+  "measure": "m",
+  "predicates": [
+    {"scope": "exists-variable", "field": "minority", "op": ">=", "values": [2]},
+    {"scope": "exists-variable", "field": "degree", "op": ">=", "values": [5]},
+    {"scope": "exists-variable", "field": "rare-length", "op": ">=", "values": [2]},
+    {"scope": "exists-variable", "field": "majority", "op": ">=", "values": [3]}
+  ],
+  "select": ["first", "max-degree"],
+  "inspect": ["empty-tail", "expose-neighbour"],
+  "actions": ["assign-both", "minority", "group-cover", "fold"],
+  "terminals": ["matching"],
+  "lemmas": ["matching-v1"],
+  "limits": {"tests": 4, "inspections": 2, "branch_depth": 3, "variables": 4}
+}

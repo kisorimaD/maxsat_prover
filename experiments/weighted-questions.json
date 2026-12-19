@@ -1,0 +1,13 @@
+{
+  "profile": "weighted-synthesis-v3",
+  "target": "13803/10000",
+  "measure": "m",
+  "predicates": [
+    {"scope": "exists-variable", "field": "degree", "op": ">=", "values": [6]},
+    {"scope": "exists-variable", "field": "minority", "op": ">=", "values": [1, 2, 3]}
+  ],
+  "select": ["first", "max-degree"],
+  "inspect": ["empty-tail", "expose-neighbour"],
+  "actions": ["assign-both", "group-cover"],
+  "limits": {"tests": 3, "inspections": 2, "branch_depth": 1, "variables": 4}
+}

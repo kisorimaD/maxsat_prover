@@ -34,9 +34,25 @@ def features(formula):
     return len(formula), freq[3], freq[4], int(freq[3] != 0), u, 0
 
 
-def mass(formula):
+def measure_features(formula, bases):
+    vector = features(formula)
+    if len(bases) in (7, 8):
+        vector = (*vector, sum(1 <= len(c) <= 2 for c, _ in formula))
+    if len(bases) == 8:
+        occ, order = fields(formula)
+        degree = {abs(x): len(occ[x])+len(occ[-x]) for x in order}
+        marked = 0
+        if max(degree.values(), default=0) == 5:
+            marked = sum(degree[abs(c[0])] == 5 and len(occ[c[0]]) > 1 for c, _ in formula if len(c) == 1)
+        return (*vector, min(2, marked))
+    if len(bases) != len(vector):
+        raise ValueError("wrong number of measure coefficients")
+    return vector
+
+
+def mass(formula, bases=BASES):
     value = Fraction(1)
-    for x, p in zip(BASES, features(formula)):
+    for x, p in zip(bases, measure_features(formula, bases)):
         value *= x**p
     return value
 
@@ -109,7 +125,7 @@ def port_reduce(f, side, bd):
     return common, tuple(outer)
 
 
-def binary(f):
+def binary(f, bases=BASES):
     graph = defaultdict(set)
     for (a, b), _ in f:
         graph[abs(a)].add(abs(b))
@@ -122,7 +138,7 @@ def binary(f):
             break
         side.symmetric_difference_update({bad})
     small = sorted(min(side, graph.keys() - side, key=len))
-    if 2**len(small) > mass(f):
+    if 2**len(small) > mass(f, bases):
         raise ValueError("binary partition exceeds the parent potential")
 
     def paths(rows):
@@ -184,10 +200,21 @@ def cover(penalties, edges):
 
 
 class Solver:
-    def __init__(self, trace=None, *, probe=False):
+    def __init__(self, trace=None, *, probe=False, bases=BASES, policy=None, contact_order=(1, 2),
+                 five_order=()):
         self.probe=probe
+        self.bases = bases
+        self.five_order = tuple(five_order)
+        expected = ["collision", "ordinary", "unit"] if len(bases) == 8 else []
+        if sorted(self.five_order) != expected:
+            raise ValueError("invalid order of degree-five centres")
+        self.contact_order = tuple(contact_order)
+        if sorted(self.contact_order) != [1, 2]:
+            raise ValueError("invalid contact order")
+        if policy is None:
+            policy = json.loads(POLICY.read_text())
         self.graph = {name: (predicate, yes, no)
-                      for name, scope, predicate, tie, yes, no in json.loads(POLICY.read_text())["nodes"]}
+                      for name, scope, predicate, tie, yes, no in policy["nodes"]}
         self.trace = trace
 
     def __enter__(self):
@@ -237,6 +264,18 @@ class Solver:
         def unit_free(x):
             return all(len(f[i][0]) > 1 for i in slots[abs(x)])
 
+        def five_rank(x):
+            if single(x):
+                return 3
+            if not unit_free(x):
+                return self.five_order.index("unit")
+            if len(occ[-x]) == 2:
+                for sign in (x, -x):
+                    neighbours = {other(i, sign) for i in occ[sign] if len(f[i][0]) == 2}
+                    if any(-y in neighbours for y in neighbours):
+                        return self.five_order.index("collision")
+            return self.five_order.index("ordinary")
+
         def touch(x):
             return Counter(abs(z) for i in occ[x] for z in f[i][0] if deg[abs(z)] == 3)
 
@@ -271,7 +310,8 @@ class Solver:
             elif test == "degree=5":
                 ok = top == 5
                 if ok:
-                    x = min((v for v in vs if deg[abs(v)] == 5), key=single)
+                    rank = five_rank if len(self.bases) == 8 else single
+                    x = min((v for v in vs if deg[abs(v)] == 5), key=rank)
             elif test == "rare-nonunit":
                 ok = len(occ[-x]) == 1 and not single(x)
             elif test == "all-guarded":
@@ -312,7 +352,8 @@ class Solver:
                 bd = [v for v, ids in slots.items() if ids & side and ids - side]
                 ok = hits[y] == 2 and len(bd) <= 1
             elif test == "four-singleton&three":
-                count, x, y = min((n, v, t) for v in fours if single(v) for t, n in touch(v).items())
+                contacts = ((n, v, t) for v in fours if single(v) for t, n in touch(v).items())
+                count, x, y = min(contacts, key=lambda a: (self.contact_order.index(a[0]), *a[1:]))
                 ok = count in (1, 2)
             else:
                 raise ValueError("unknown dispatch predicate")
@@ -354,12 +395,12 @@ class Solver:
 
     def best_branch(self, f, name, children):
         """Keep the certified split unless both assignments strictly improve its sum."""
-        best=sum(mass(g) for _,g in children)
+        best=sum(mass(g, self.bases) for _,g in children)
         for v in fields(f)[1]:
             trial=[self.clean(restrict(f,[x])) for x in (v,-v)]
             if any(len(g)>=len(f) for _,g in trial):
                 continue
-            cost=sum(mass(g) for _,g in trial)
+            cost=sum(mass(g, self.bases) for _,g in trial)
             if cost<best:
                 best,name,children=cost,f"probe/{v}",trial
         return name,children
@@ -369,22 +410,24 @@ class Solver:
         if self.probe and name != "split" and len(children)==2:
             name, children = self.best_branch(f,name,children)
         if self.trace:
-            print(json.dumps(dict(rule=name, features=features(f), children=[features(g) for _, g in children])),
+            print(json.dumps(dict(rule=name, features=measure_features(f, self.bases),
+                                  children=[measure_features(g, self.bases) for _, g in children])),
                   file=self.trace)
         if name == "tiny":
             return tiny(f)
         if name == "binary":
-            return binary(f)
+            return binary(f, self.bases)
         if name == "cover":
             occ, vs = fields(f)
             units = {occ[-x][0] for x in vs}
             return cover({i:w for i, (_, w) in enumerate(f) if i not in units},
                          [(frozenset(occ[x]), f[occ[-x][0]][1]) for x in vs])
         if name == "split":
-            if sum(len(g) for _, g in children) != len(f) or max(mass(g) for _, g in children) > mass(f):
+            if (sum(len(g) for _, g in children) != len(f) or
+                    max(mass(g, self.bases) for _, g in children) > mass(f, self.bases)):
                 raise ValueError("invalid split")
             return sum(self.visit(g) for _, g in children)
-        if sum(mass(g) for _, g in children) > mass(f):
+        if sum(mass(g, self.bases) for _, g in children) > mass(f, self.bases):
             raise ValueError(f"potential increased at {name}")
         for _, g in children:
             if not (len(g) < len(f) or name == "guard" and len(g) == len(f)

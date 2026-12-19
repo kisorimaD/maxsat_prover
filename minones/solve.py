@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from collections import Counter
 from fractions import Fraction as F
 from functools import lru_cache
@@ -83,7 +84,7 @@ def read_cnf(path):
 
 
 class Solver:
-    def __init__(self, path):
+    def __init__(self, path, *, coupled=None):
         lines = Path(path).read_bytes().splitlines()
         verify(lines, MINONES_PROFILE)
         header, *nodes = map(json.loads, lines)
@@ -92,6 +93,11 @@ class Solver:
         self.mu = F(header["mu"])
         self.dispatch = {n["id"]: n["actions"] for n in nodes if n["kind"] == "cover"}
         self.dispatch["coupled"] = nodes[-3]["actions"]
+        self.coupled = None
+        self.coupled_verification = {}
+        if coupled is not None:
+            from synthesis.coupled import load
+            self.coupled = load(coupled, self.q, self.mu, self.coupled_verification)
         doc = nodes[-2]
         self.policy = doc["policy"]
         self.orders = doc["orders"]
@@ -110,7 +116,9 @@ class Solver:
     def instantiate(self, rule, names, guard=None):
         """Apply the synthesized local cover after renaming template variables."""
         result = []
-        for pins, added in self.dispatch[rule]:
+        actions = (self.coupled(names) if rule == "coupled" and self.coupled is not None
+                   else self.dispatch[rule])
+        for pins, added in actions:
             on = {names[x - 1] for x in pins if x > 0}
             off = {names[-x - 1] for x in pins if x < 0}
             if guard is not None:
@@ -352,8 +360,21 @@ if __name__ == "__main__":
     parser.add_argument("proof", type=Path)
     parser.add_argument("cnf", type=Path)
     parser.add_argument("k", type=int)
+    parser.add_argument("--coupled", type=Path, help="override the coupled rule with a verified v3 tree")
+    parser.add_argument("--report", type=Path, help="record verification and execution resources separately")
     args = parser.parse_args()
-    answer = Solver(args.proof).solve(read_cnf(args.cnf), args.k)
-    print(
-        json.dumps(None if answer is None else dict(true=sorted(answer), remaining=args.k - len(answer)))
-    )
+    if args.report and any(p and args.report.resolve() == p.resolve()
+                           for p in (args.proof, args.cnf, args.coupled)):
+        parser.error("report must be separate from inputs")
+    start = time.monotonic()
+    solver = Solver(args.proof, coupled=args.coupled)
+    loaded = time.monotonic()
+    stats = Counter()
+    answer = solver.solve(read_cnf(args.cnf), args.k, stats)
+    result = None if answer is None else dict(true=sorted(answer), remaining=args.k - len(answer))
+    if args.report:
+        from synthesis.io import peak_kib, save
+        save(args.report, dict(answer=result, k=args.k, stats=stats, load_seconds=loaded-start,
+                               coupled=solver.coupled_verification, seconds=time.monotonic()-loaded,
+                               peak_kib=peak_kib()))
+    print(json.dumps(result))

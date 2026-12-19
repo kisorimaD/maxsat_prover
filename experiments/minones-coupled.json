@@ -1,0 +1,6 @@
+{
+  "profile":"minones-synthesis-v3", "domain":{"kind":"coupled"},
+  "measure":"minones", "target":"1486/625", "mode":"optimize",
+  "predicates":[], "select":[], "inspect":["consequence-alias","pair-available"],
+  "actions":["pin","mark"], "limits":{"pins":3,"inspections":1}
+}

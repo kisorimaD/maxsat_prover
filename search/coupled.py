@@ -4,24 +4,14 @@ from fractions import Fraction as F
 from functools import lru_cache
 from itertools import combinations
 
-HEADS = (2, 3, 5, 6)
-BETA, MU = F(625, 1486), F(7611, 10000)
+from .coupled_model import HEADS, MU, universe
+
+BETA = F(625, 1486)
 
 
 @lru_cache(None)
 def semantics():
-    # Keep one representative per truth pattern of the two triples,
-    # consequence and four disjunctions. The verifier expands all 15 bits.
-    rows = []
-    for bits in range(1 << 11):
-        b = lambda x: bits >> (x - 1) & 1
-        if (
-            bits & 7
-            and bits & 56
-            and (not b(1) or not b(4) or b(7))
-            and all(not b(x) or b(i + 8) for i, x in enumerate(HEADS))
-        ):
-            rows.append(bits)
+    rows = list(universe())
     actions = []
     for n in range(1, 4):
         for pins in combinations(range(1, 8), n):

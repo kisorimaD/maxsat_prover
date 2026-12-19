@@ -6,9 +6,6 @@ from pathlib import Path
 
 from priority.solve import BASES, features, fields, read_wcnf, restrict
 
-from .features import grammar
-from .policy import contact_orders, orders
-
 FIX = Path(__file__).resolve().parents[1] / "tests/fixtures/priority"
 
 
@@ -102,6 +99,9 @@ def repeat(s, depth):
 
 
 def contact(s):
+    from .features import grammar
+    from .policy import contact_orders, orders
+
     # Move the second contact of triple 2 to the centre, preserving degrees.
     f = list(read_wcnf(FIX / "mixed-g5.wcnf"))
     for i, c in [(1, (1, 2, 8)), (2, (1, 3, 4)), (4, (5, 6, 9))]:

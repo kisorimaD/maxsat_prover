@@ -1,0 +1,73 @@
+{
+  "profile": "weighted-synthesis-v3",
+  "domain": {
+    "kind": "priority",
+    "policy": "free",
+    "incidence": true,
+    "marked": true
+  },
+  "target": "13/10",
+  "measure": "weighted-priority-short",
+  "mode": "optimize",
+  "predicates": [
+    {
+      "scope": "exists-variable",
+      "field": "degree",
+      "op": ">=",
+      "values": [
+        4,
+        5,
+        6
+      ]
+    },
+    {
+      "scope": "formula",
+      "field": "m",
+      "op": ">=",
+      "values": [
+        32
+      ]
+    }
+  ],
+  "select": [
+    "first",
+    "max-degree"
+  ],
+  "inspect": [
+    "expose-neighbour",
+    "boundary"
+  ],
+  "actions": [
+    "assign-both",
+    "minority",
+    "group-cover",
+    "fold",
+    "unit-dominance",
+    "table"
+  ],
+  "lemmas": [
+    "priority.cleanup-v1",
+    "priority.forest-v1",
+    "priority.private-v1",
+    "priority.large-v1",
+    "priority.regular-v1",
+    "priority.contacts-v1",
+    "priority.singleton-v1",
+    "priority.redirect-v1",
+    "priority.binary-v1",
+    "priority.matching-v1",
+    "priority.induction-v1",
+    "contact-incidence-v1"
+  ],
+  "limits": {
+    "tests": 3,
+    "inspections": 1,
+    "branch_depth": 1,
+    "variables": 2,
+    "states": 10000,
+    "centres": 16,
+    "boundary": 4,
+    "ring": 3,
+    "rounds": 2
+  }
+}

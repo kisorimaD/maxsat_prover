@@ -1,0 +1,16 @@
+{
+  "profile": "weighted-synthesis-v3",
+  "domain": {"kind":"finite","variables":[3]},
+  "mode": "optimize",
+  "target": "13/8",
+  "measure": "m",
+  "predicates": [
+    {"scope": "exists-variable", "field": "degree", "op": ">=", "values": [4,5]},
+    {"scope": "selected", "field": "minority", "op": ">=", "values": [2]},
+    {"scope": "formula", "field": "m", "op": ">=", "values": [5]}
+  ],
+  "select": ["first","max-degree"],
+  "inspect": [],
+  "actions": ["assign-both"],
+  "limits": {"tests": 2}
+}

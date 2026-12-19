@@ -1,0 +1,62 @@
+{
+  "actions": [
+    "assign-both",
+    "minority",
+    "group-cover"
+  ],
+  "domain": {
+    "clauses": [
+      4,
+      5,
+      6
+    ],
+    "kind": "finite",
+    "variables": [
+      2
+    ]
+  },
+  "inspect": [
+    "empty-tail",
+    "expose-neighbour"
+  ],
+  "limits": {
+    "branch_depth": 1,
+    "inspections": 1,
+    "tests": 2,
+    "variables": 2
+  },
+  "measure": "m",
+  "mode": "optimize",
+  "predicates": [
+    {
+      "field": "degree",
+      "op": ">=",
+      "scope": "exists-variable",
+      "values": [
+        6
+      ]
+    },
+    {
+      "field": "minority",
+      "op": ">=",
+      "scope": "exists-variable",
+      "values": [
+        2
+      ]
+    },
+    {
+      "field": "rare-length",
+      "op": ">=",
+      "scope": "exists-variable",
+      "values": [
+        2
+      ]
+    }
+  ],
+  "profile": "weighted-synthesis-v3",
+  "select": [
+    "first",
+    "max-degree"
+  ],
+  "target": "13803/10000"
+}

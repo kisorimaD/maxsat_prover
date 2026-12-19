@@ -55,16 +55,16 @@ def semantics(executable, policy_bytes):
     return rows
 
 
-def auxiliary_logs():
+def auxiliary_logs(inequalities=auxiliary, dimension=6):
     # Recover the exponent of each base by evaluating each monomial at
     # the all-ones vector and doubling a single coordinate.
     from math import log
 
     def values(x):
-        return [v for _, vs in auxiliary(x) for v in vs]
+        return [v for _, vs in inequalities(x) for v in vs]
 
-    base = values([F(1)] * 6)
-    cols = [values([F(2 if i == j else 1) for i in range(6)]) for j in range(6)]
+    base = values([F(1)] * dimension)
+    cols = [values([F(2 if i == j else 1) for i in range(dimension)]) for j in range(dimension)]
     for i, c in enumerate(base):
         if all(col[i] == c for col in cols):
             if c > 1:
@@ -73,15 +73,13 @@ def auxiliary_logs():
         yield [log(v[i] / c) for v in cols], -log(c)
 
 
-def fit(executable, policy_bytes=None):
+def separate(rows, aux, rhs, start):
+    """Separate the worst feasible forest per call, at any fixed dimension."""
     import numpy as np
     from scipy.optimize import minimize
 
-    rows = semantics(executable, policy_bytes or POLICY.read_bytes())
-    # Scale the auxiliary coefficients back from natural logs of powers of two.
-    aux, rhs = map(np.array, zip(*auxiliary_logs()))
-    aux = aux / np.log(2)
-    x = np.array([0.32] + [-0.02] * 5)
+    x = np.array(start)
+    dimension = len(start)
     cuts = {}
     history = []
     for _ in range(32):
@@ -93,15 +91,20 @@ def fit(executable, policy_bytes=None):
         cuts.update(selected)
         if old == len(cuts):
             break
-        powers = np.array(list(cuts))
+        width = max(map(len, cuts))
+        powers = np.array([list(row) + [(0,)*dimension]*(width-len(row)) for row in cuts])
+        present = np.array([[i < len(row) for i in range(width)] for row in cuts])
+
+        def prices(z):
+            return np.exp(powers @ z) * present
 
         def cons(z):
-            return np.r_[rhs - aux @ z, 1 - np.exp(powers @ z).sum(axis=1)]
+            return np.r_[rhs - aux @ z, 1 - prices(z).sum(axis=1)]
 
         def jac(z):
-            return np.vstack((-aux, -(np.exp(powers @ z)[:, :, None] * powers).sum(axis=1)))
+            return np.vstack((-aux, -(prices(z)[:, :, None] * powers).sum(axis=1)))
 
-        bounds = [(0.01, 1)] + [(-1, -1e-6)] * 5
+        bounds = [(0.01, 1)] + [(-1, -1e-6)] * (dimension-1)
         fit = minimize(
             lambda v: v[0],
             x,
@@ -116,8 +119,56 @@ def fit(executable, policy_bytes=None):
         history.append(dict(cuts=len(cuts), q=float(np.exp(x[0]))))
     else:
         raise ValueError("cut limit")
+    return x, history, cuts, bounds, prices
+
+
+def supporting_point(terms, initial, indices):
+    """Refine a square active subsystem and compute an exact log tangent.
+
+    The support may omit coordinates. Its weights cancel the other
+    active coefficients and give slope -1 in log q at the lower end.
+    All inactive rows must still be checked at the upper end.
+    """
+    if len(terms) != len(indices) or not indices or indices[0] != 0:
+        raise ValueError("nonsquare support or missing q")
+    point = list(initial)
+    for _ in range(6):
+        values, jacobian = tangent(terms, point, indices)
+        step = solve(jacobian, [1 - v for v in values])
+        for j, s in zip(indices, step):
+            point[j] = round(point[j] * (1 + s), 24)
+    low = F(int(point[0] * 10**15), 10**15)
+    point[0] = low
+    values, jacobian = tangent(terms, point, indices)
+    weights = solve(list(zip(*jacobian)), [-1] + [0] * (len(indices)-1))
+    if min(weights) <= 0 or sum(w * (v-1) for v, w in zip(values, weights)) <= 0:
+        raise ValueError("not a separating tangent")
+    point[0] += F(1, 10**15)
+    return point, low, weights
+
+
+def fit(executable, policy_bytes=None, *, extra=None):
+    """Fit one fixed system, optionally with exact additional frontiers.
+
+    Each extra row is the list of *all* call exponents in one joint
+    scenario. Padding has zero coefficient, even for one-call reductions.
+    Numerical cuts are private to this invocation.
+    """
+    import numpy as np
+    from scipy.optimize import minimize
+
+    rows = dict(semantics(executable, policy_bytes or POLICY.read_bytes()))
+    for name, calls in (extra or {}).items():
+        if name in rows or not calls or not all(len(e) == 6 and all(type(x) is int for x in e)
+                                                for e in calls):
+            raise ValueError("invalid joint constraint")
+        rows[name] = [(tuple(e),) for e in calls]
+    # Scale the auxiliary coefficients back from natural logs of powers of two.
+    aux, rhs = map(np.array, zip(*auxiliary_logs()))
+    aux = aux / np.log(2)
+    x, history, cuts, bounds, prices = separate(rows, aux, rhs, [0.32] + [-0.02] * 5)
     # Maximize slack on inactive constraints without changing the optimum.
-    vals = np.exp(powers @ x).sum(axis=1)
+    vals = prices(x).sum(axis=1)
     near = [(k, v) for (k, v), c in zip(cuts.items(), vals) if c > 1 - 1e-7]
     for size in range(1, len(near) + 1):
         for chosen in combinations(near, size):
@@ -126,19 +177,7 @@ def fit(executable, policy_bytes=None):
             if len(idx) != size or 0 not in idx:
                 continue
             try:
-                point = [F(str(v)) for v in np.exp(x)]
-                for _ in range(6):
-                    values, J = tangent(terms, point, idx)
-                    step = solve(J, [1 - v for v in values])
-                    for j, s in zip(idx, step):
-                        point[j] = round(point[j] * (1 + s), 24)
-                low = F(int(point[0] * 10**15), 10**15)
-                point[0] = low
-                values, J = tangent(terms, point, idx)
-                weights = solve(list(zip(*J)), [-1] + [0] * (size - 1))
-                if min(weights) <= 0 or sum(w * (v - 1) for v, w in zip(values, weights)) <= 0:
-                    continue
-                point[0] += F(1, 10**15)
+                point, low, weights = supporting_point(terms, [F(str(v)) for v in np.exp(x)], idx)
                 if float(point[0]) < np.exp(x[0]) - 1e-10:
                     continue
                 # Variables outside the dual support can move into the interior.
@@ -150,7 +189,7 @@ def fit(executable, policy_bytes=None):
                         - aux @ z[:-1]
                         - z[-1] * (abs(aux[:, [j for j in range(6) if j not in idx]]).sum(axis=1) > 0),
                         1
-                        - np.exp(powers @ z[:-1]).sum(axis=1)
+                        - prices(z[:-1]).sum(axis=1)
                         - z[-1] * np.array([k not in terms for k in cuts]),
                     ]
 
