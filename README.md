@@ -7,6 +7,12 @@ recurrences of branching algorithms. The priority profile also includes a
 concrete solver for all-soft WCNF inputs. A separate profile synthesizes
 local strategies for **Min-Ones 3-SAT**.
 
+**Как работает Weighted MaxSAT** · [Интерактивное руководство](guide/index.html)
+и [PDF для чтения и печати](output/pdf/weighted-maxsat.pdf). На примере
+четырёх залов разобраны поиск оптимального плана, Weighted Priority,
+построение стратегии и проверка оценки времени. Для интерактивной версии
+откройте скачанный HTML-файл в браузере. Он работает без сети.
+
 See the [development plan for stages 1–5](docs/research/research-prover-roadmap.md),
 the [synthesis guide for stages 6–10](search/SYNTHESIS.md), the
 [synthesis roadmap](docs/research/research-prover-synthesis-roadmap.md),
