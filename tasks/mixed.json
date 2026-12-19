@@ -1,0 +1,9 @@
+{
+  "format": "boolean-task-1",
+  "name": "Hard and soft clauses with unary charges",
+  "variable_cost": [0, 1],
+  "functions": {
+    "clause": {"op": "or", "arity": [0, null], "cost": null, "negated": true},
+    "penalty": {"op": "or", "arity": [0, null], "cost": "weight", "negated": true}
+  }
+}

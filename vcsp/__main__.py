@@ -97,6 +97,12 @@ def parser():
     sub.add_argument("--depth", type=int, default=2)
     sub.add_argument("--limit", type=int, default=500)
     sub.add_argument("--slots", type=int, default=6)
+    sub = generator("compare", "compare two fixed cost tables on a common boundary")
+    sub.add_argument("task", type=Path)
+    sub.add_argument("left", type=Path)
+    sub.add_argument("right", type=Path)
+    sub.add_argument("--right-task", type=Path)
+    sub.add_argument("--ports", type=int, nargs="*", required=True)
     sub = apps.add_parser("task", help="validate a task and optionally evaluate one assignment")
     sub.add_argument("task", type=Path)
     sub.add_argument("--instance", type=Path)
@@ -368,6 +374,9 @@ def main(args):
         "config",
         "reuse",
         "task",
+        "left",
+        "right",
+        "right_task",
         "source",
         "catalog",
         "policy",
@@ -475,6 +484,19 @@ def main(args):
                 minimize=args.minimize,
                 report=report,
             )
+    elif cmd == "compare":
+        from verifier.vcsp.comparison import FORMAT, compare
+
+        task = read(args.task)
+        left = {"task": task, "instance": read(args.left)}
+        right = {"task": read(args.right_task) if args.right_task else task, "instance": read(args.right)}
+        doc = {
+            "format": FORMAT,
+            "left": left,
+            "right": right,
+            "ports": args.ports,
+            "result": compare(left, right, args.ports),
+        }
     elif cmd == "catalog":
         from .pairs import catalog
 

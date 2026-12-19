@@ -10,6 +10,10 @@ def verify(doc, expected=None):
         from .task import replay
 
         report = replay(doc)
+    elif kind == "vcsp-comparison-1":
+        from .comparison import replay
+
+        report = replay(doc)
     elif kind == "vcsp-policy-1":
         if doc["profile"] == "weighted":
             from .bounds import replay_weighted

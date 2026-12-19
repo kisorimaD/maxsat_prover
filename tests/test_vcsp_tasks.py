@@ -158,3 +158,27 @@ class TaskTests(unittest.TestCase):
                 self.assertEqual(result.get("ones", result.get("cost")), 2 if name == "vertex-cover" else 1)
                 run("-m", "vcsp", "policy", spec, "--out", spec, status=1)
                 self.assertEqual(read(spec), data)
+
+    def test_compare_across_languages(self):
+        from verifier.vcsp.comparison import FORMAT, compare
+
+        def side(name, path):
+            return {"task": task(name), "instance": read(FIX / "vcsp" / (path + ".json"))}
+
+        a = side("minones", "before")
+        for b, expected in [
+            (side("minones", "after"), {"equivalent": False, "before": 1, "after": 0, "true": []}),
+            (side("mixed", "charged"), {"equivalent": True, "rows": 4}),
+        ]:
+            result = compare(a, b, [1, 2])
+            self.assertEqual(result, expected)
+            doc = {"format": FORMAT, "left": a, "right": b, "ports": [1, 2], "result": result}
+            self.assertEqual(verify(doc)["scope"], "fixed-tables")
+            with self.assertRaises(ValueError):
+                verify(doc, "minones")
+            result["equivalent"] = not result["equivalent"]
+            with self.assertRaises(ValueError):
+                verify(doc)
+        for ports in ([1, 1], [3], [0]):
+            with self.assertRaises(ValueError):
+                compare(a, b, ports)

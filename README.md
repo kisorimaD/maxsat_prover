@@ -13,6 +13,13 @@ the [synthesis guide for stages 6–10](search/SYNTHESIS.md), the
 the [Boolean VCSP roadmap for stages 11–20](docs/research/research-prover-vcsp-roadmap.md) and the
 [research notes and proofs](docs/research/README.md).
 
+## Декларативные задачи
+
+[Руководство](tasks/README.md) показывает, как описать новую булеву задачу
+одним JSON-файлом и проверить совместимость с существующими стратегиями.
+В [плане этапов 21–26](tasks/ROADMAP.md) отмечены реализованные части
+и открытые исследовательские задачи.
+
 ## Build and run
 
 Requirements: a C++17 compiler, GNU Make 4.3 or later, Boost headers (Multiprecision, Rational and DynamicBitset), and
