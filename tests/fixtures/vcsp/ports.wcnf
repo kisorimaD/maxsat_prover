@@ -1,0 +1,12 @@
+c Roles x=7, y=3. The second copy shares boundary variables with the first.
+p wcnf 8 10
+7 7 4 5 0
+2 -7 3 -5 -4 0
+3 7 2 0
+4 6 1 -2 0
+8 8 2 -4 0
+5 -8 3 1 -6 0
+3 7 1 -6 0
+8 8 5 -4 0
+6 -3 2 4 0
+1 8 4 5 0

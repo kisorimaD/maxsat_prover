@@ -1,0 +1,52 @@
+{
+  "format": "vcsp-experiment-1",
+  "seed": 247,
+  "search": [
+    {"name": "weighted", "features": 3},
+    {"name": "adjacent", "features": 4},
+    {"name": "minority-short", "features": 4, "minority_only": true, "horizon": 8, "long": true},
+    {"name": "minority-only", "features": 4, "minority_only": true, "long": true},
+    {"name": "longer-horizon", "features": 4, "horizon": 10, "long": true},
+    {"name": "no-windows", "features": 4, "window_indices": [], "long": true},
+    {"name": "one-port", "features": 4, "window_indices": [0], "long": true},
+    {"name": "two-tails", "features": 4, "window_indices": [1], "long": true},
+    {"name": "manual-windows", "features": 4, "window_indices": [0,1], "long": true},
+    {"name": "no-exposure", "features": 4, "pins_allowed": false, "long": true},
+    {"name": "no-shared-literal", "features": 4, "project": false, "long": true},
+    {"name": "adjacent-m", "features": 1, "fixed": "adjacent", "long": true},
+    {"name": "adjacent-degree", "features": 2, "fixed": "adjacent", "long": true},
+    {"name": "adjacent-units", "features": 3, "fixed": "adjacent", "long": true},
+    {"name": "fixed-m", "features": 1, "fixed": "weighted"},
+    {"name": "fixed-degree", "features": 2, "fixed": "weighted"},
+    {"name": "refit-m", "features": 1},
+    {"name": "refit-degree", "features": 2},
+    {"name": "fixed-no-projection", "features": 3, "project": false, "fixed": "weighted"},
+    {"name": "without-port", "features": 3, "pins_allowed": false},
+    {"name": "without-projection", "features": 3, "project": false},
+    {"name": "global-unit", "features": 3, "feature": "unit", "long": true},
+    {"name": "all-low-units", "features": 3, "feature": "low_total", "long": true},
+    {"name": "fixed-global-unit", "features": 3, "feature": "unit", "fixed": "weighted", "long": true},
+    {"name": "fixed-all-low-units", "features": 3, "feature": "low_total", "fixed": "weighted", "long": true}
+  ],
+  "fixtures": {
+    "weighted": "tests/fixtures/priority/mixed-g5.wcnf",
+    "signed": "tests/fixtures/signed/example.gates",
+    "minones": "tests/fixtures/minones/coupled.cnf"
+  },
+  "conflicts": "tests/fixtures/vcsp/conflicts.cnf",
+  "refinement": {
+    "config": "experiments/vcsp/branches.json", "limit": 2000,
+    "input": "tests/fixtures/vcsp/dirty.wcnf"
+  },
+  "witnesses": [
+    "tests/fixtures/vcsp/attain-3.wcnf",
+    "tests/fixtures/vcsp/attain-4.wcnf",
+    "tests/fixtures/vcsp/attain-5.wcnf"
+  ],
+  "linked": "tests/fixtures/vcsp/linked.gates",
+  "locals": {
+    "weighted": "experiments/vcsp/minority.json",
+    "signed": "experiments/vcsp/mixed.json",
+    "minones": "experiments/vcsp/coupled.json"
+  }
+}

@@ -1,0 +1,6 @@
+# All five names are public. Other occurrences may have arbitrary tails.
+use experiments/vcsp/observations.json
+select contacts
+branch 1 | -1
+store split
+save obj/vcsp/contact.json

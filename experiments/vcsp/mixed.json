@@ -1,0 +1,1 @@
+{"pattern": {"profile": "signed", "private": [1], "rows": [["or", [1], "a"], ["and", [-1, 2], "b"], ["or", [-1], "c"]], "tails": {"a": [0, null], "b": [0, null], "c": [0, null]}, "weights": "*"}, "grammar": {"literals": [1, -1], "max_pins": 1, "add": [], "outside": []}, "q": "17/10", "mark": 1}

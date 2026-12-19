@@ -1,0 +1,33 @@
+{
+  "format": "vcsp-library-1",
+  "entries": [
+    {
+      "id": "single",
+      "origin": "manual",
+      "outside": [],
+      "pattern": {
+        "profile": "weighted",
+        "weights": "*",
+        "private": [],
+        "tails": {},
+        "rows": [["or", [1], null]]
+      }
+    },
+    {
+      "id": "contacts",
+      "origin": "manual",
+      "outside": [],
+      "pattern": {
+        "profile": "weighted",
+        "weights": "*",
+        "private": [],
+        "tails": {},
+        "rows": [
+          ["or", [1, 2], null], ["or", [1, 3], null],
+          ["or", [-1, 4], null], ["or", [-1, 5], null]
+        ]
+      }
+    }
+  ],
+  "open": []
+}

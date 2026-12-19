@@ -1,0 +1,13 @@
+# Learn a left-hand side and reuse it in a test and a measure.
+extract weighted tests/fixtures/vcsp/lift.wcnf 1
+observe opposite
+count opposite tests/fixtures/vcsp/lift.wcnf
+count opposite tests/fixtures/vcsp/lift.wcnf disjoint 3
+simplify 1
+when-count opposite disjoint 2 *
+store many
+select opposite
+simplify 1
+when-count opposite disjoint 1 1
+store last
+save obj/vcsp/counted.json

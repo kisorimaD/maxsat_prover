@@ -1,0 +1,27 @@
+# Reveal a literal of the only minority occurrence.
+config experiments/vcsp/open.json
+expose 3 2
+outside -2
+branch 1
+store split
+save obj/vcsp/open.json
+reset
+
+# Resume and find an extension with the first arm kept.
+use obj/vcsp/open.json
+select split
+extend 2
+store split
+save obj/vcsp/manual.json
+reset
+
+# Re-evaluate the saved arms without running the search again.
+use obj/vcsp/manual.json
+select split
+price 13/10
+price 3/2
+reset
+
+# Give only an existential shape. Compute the cheapest output anew at each occurrence.
+project step minones 1 1 1 2 * *
+save obj/vcsp/project.json

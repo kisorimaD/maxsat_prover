@@ -1,0 +1,12 @@
+{
+  "pattern": {
+    "profile": "weighted",
+    "private": [1],
+    "rows": [["or", [1], "a"], ["or", [1], "b"], ["or", [1], "c"], ["or", [-1], "d"]],
+    "tails": {"a": [1, null], "b": [1, null], "c": [1, null], "d": [1, null]},
+    "weights": "*"
+  },
+  "grammar": {"literals": [1, -1], "max_pins": 1, "add": [], "outside": []},
+  "q": "13/10",
+  "mark": 1
+}

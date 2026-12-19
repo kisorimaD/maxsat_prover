@@ -184,3 +184,9 @@ synthesis-replay: synthesis check-synthesis-long check-synthesis-observations
 
 .PHONY: synthesis synthesis-triples check-synthesis check-synthesis-blind check-synthesis-ablation check-synthesis-long \
 	check-synthesis-observations check-synthesis-weights check-synthesis-exhaustive synthesis-replay
+
+VCSP_DIR = $(BINDIR)/vcsp
+$(BINDIR)/vcsp-cover: vcsp/cover_worker.cpp include/cover_problem.h | $(BINDIR)
+	$(CXX) $(CXXFLAGS) -O3 $< -o $@
+
+check: $(BINDIR)/vcsp-cover

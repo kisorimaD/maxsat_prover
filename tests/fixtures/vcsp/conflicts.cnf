@@ -1,0 +1,9 @@
+c First trigger -1 or 7. Replacing representative 1 drops a positive
+c literal from one of the last three clauses. Every exit spends at least 3 in total.
+p cnf 8 6
+1 2 3 0
+4 5 6 0
+-1 7 0
+1 -4 8 0
+1 -5 8 0
+1 -6 8 0

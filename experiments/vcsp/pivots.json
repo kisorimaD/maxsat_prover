@@ -1,0 +1,17 @@
+{
+  "pattern": {
+    "profile":"weighted", "weights":"*", "private":[],
+    "tails":{"a":[2,null],"b":[2,null],"c":[2,null],"d":[2,null],"e":[2,null]},
+    "rows":[
+      ["or",[1],"a"],["or",[1],"b"],["or",[1],"c"],
+      ["or",[-1],"d"],["or",[-1],"e"],
+      ["or",[2,3],null],["or",[2,4],null],
+      ["or",[-2,5],null],["or",[-2,6],null]
+    ]
+  },
+  "grammar": {
+    "literals":[1,-1,2,-2], "max_pins":1, "outside":[], "add":[]
+  },
+  "q":"4/3",
+  "mark":1
+}

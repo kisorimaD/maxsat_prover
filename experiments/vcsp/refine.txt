@@ -1,0 +1,6 @@
+# A manual split, with each arm independently optimized over the open boundary.
+config experiments/vcsp/branches.json
+branch 1 | -1
+refine 2 2000
+store both
+save obj/vcsp/refined-manual.json
