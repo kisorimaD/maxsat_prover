@@ -3,9 +3,9 @@
 from fractions import Fraction
 from itertools import product
 
-from .formula import input_formula, is_id, is_literal, parse_formula, parse_weight, require_fields
+from .formula import input_formula, is_id, parse_formula, parse_weight, require_fields
 from .refine import choice_key, expected_children
-from .semantic import assign, check_cover, group_images, occurrences, resolve11, substitute
+from .semantic import transitions
 
 FORMAT = "weighted-maxsat-local-proof-v1"
 PROFILE = "sqrt2-priority-v1"
@@ -138,55 +138,7 @@ class WeightedChecker:
             vector.extend(decrease + d for d in self.strategy(alt["proof"], residual))
         return tuple(vector)
 
-    @staticmethod
-    def transitions(kind, node, formula):
-        if kind == "normalize":
-            return [substitute(formula, {})]
-        # The transformations that inspect occurrences use normalized input.
-        if substitute(formula, {}) != (formula, 0):
-            raise ValueError("weighted rule requires a normalized formula")
-        occ = occurrences(formula)
-        if kind == "cover":
-            ids = node["variables"]
-            if (not isinstance(ids, list) or not 1 <= len(ids) <= 4 or
-                    not all(is_id(v) and (v in occ or -v in occ) for v in ids) or
-                    len(set(ids)) != len(ids)):
-                raise ValueError("invalid substitution variables")
-            transitions, covered = [], set()
-            for alt in node["alternatives"]:
-                rows = alt["rows"]
-                if (not isinstance(rows, list) or not rows or
-                        not all(type(r) is int and 0 <= r < 1 << len(ids) for r in rows) or
-                        len(set(rows)) != len(rows)):
-                    raise ValueError("invalid substitution rows")
-                transitions.append(substitute(formula, group_images(ids, rows)))
-                covered.update(rows)
-            check_cover(formula, ids, covered)
-            return transitions
-
-        pivot = node["pivot"]
-        if not is_literal(pivot) or (pivot not in occ and -pivot not in occ):
-            raise ValueError("invalid weighted pivot")
-        pos, neg = occ.get(pivot, []), occ.get(-pivot, [])
-        if kind == "pure":
-            if not pos or neg:
-                raise ValueError("pivot is not pure")
-            return [assign(formula, [pivot])]
-        if kind == "resolve11":
-            if pivot < 0 or len(pos) != 1 or len(neg) != 1:
-                raise ValueError("weighted resolution requires a positive (1,1) pivot")
-            return [resolve11(formula, pivot, pos[0], neg[0])]
-        if kind == "branch":
-            return [assign(formula, [pivot]), assign(formula, [-pivot])]
-        if kind == "minority":
-            if len(neg) != 1 or not pos:
-                raise ValueError("minority branch requires a unique opposite occurrence")
-            # If any explicit literal in D is true, flipping the pivot retains
-            # satisfaction of the unique opposite clause and can only help.
-            # The right branch sets explicit D false and leaves opaque D intact.
-            return [assign(formula, [pivot]), assign(formula, [-pivot] + [
-                -lit for lit in neg[0].literals if lit != -pivot])]
-        raise ValueError(f"unsupported transition {kind!r}")
+    transitions = staticmethod(transitions)
 
 
 def check_certificate(certificate):
