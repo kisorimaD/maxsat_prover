@@ -6,7 +6,16 @@ from verifier.v2.fold import check_catalog
 
 def verify(doc, expected=None):
     kind = doc["format"]
-    if kind == "vcsp-patches-1":
+    if kind == "vcsp-policy-1":
+        if doc["profile"] == "weighted":
+            from .bounds import replay_weighted
+
+            report = replay_weighted(doc)
+        else:
+            from .other import replay
+
+            report = replay(doc)
+    elif kind == "vcsp-patches-1":
         from .steps import replay
 
         report = replay(doc)
@@ -33,12 +42,24 @@ def verify(doc, expected=None):
         from .transfer import replay
 
         report = replay(doc)
+    elif kind == "vcsp-obstruction-1":
+        from .witness import replay
+
+        report = replay(doc)
     elif kind == "vcsp-transport-1":
         from .transport import replay
 
         report = replay(doc)
     elif kind == "vcsp-impact-1":
         from .impact import replay
+
+        report = replay(doc)
+    elif kind == "vcsp-tangents-1":
+        from .tangents import replay
+
+        report = replay(doc)
+    elif kind == "vcsp-attainment-1":
+        from .attain import replay
 
         report = replay(doc)
     elif kind == "vcsp-window-1":
