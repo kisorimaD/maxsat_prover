@@ -22,9 +22,17 @@ the [Boolean VCSP roadmap for stages 11–20](docs/research/research-prover-vcsp
 ## Декларативные задачи
 
 [Руководство](tasks/README.md) показывает, как описать новую булеву задачу
-одним JSON-файлом и проверить совместимость с существующими стратегиями.
-В [плане этапов 21–26](tasks/ROADMAP.md) отмечены реализованные части
-и открытые исследовательские задачи.
+одним JSON-файлом, решить её и проверить оценку для всего языка.
+Например, для NAE-3-SAT достаточно стандартной библиотеки Python.
+
+```sh
+python3 -E -S -m vcsp solve tasks/nae.json tests/fixtures/vcsp/nae.json
+python3 -E -S -m vcsp policy tasks/nae.json --out obj/nae.json
+python3 -E -S verify_vcsp.py obj/nae.json --task tasks/nae.json
+```
+
+[Этапы 21–26](tasks/ROADMAP.md) включают вывод и перенос локальных правил,
+цепочки преобразований и [сертификаты оценок](tasks/STRATEGIES.md).
 
 ## Build and run
 
