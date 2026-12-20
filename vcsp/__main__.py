@@ -114,6 +114,11 @@ def parser():
     sub.add_argument("--true", type=int, nargs="*", help="indices set to one (default all zero)")
     sub = generator("policy", "synthesize a global strategy")
     sub.add_argument("profile", help="profile name or path to a boolean-task-1 file")
+    sub.add_argument(
+        "--strategy",
+        choices=["auto", "cut", "dominance", "support", "eliminate", "enumerate"],
+        help="use generic table synthesis even for a recognized task",
+    )
     sub.add_argument("--reuse", type=Path, help="check and attach an existing policy to a task")
     sub.add_argument(
         "--prices",
@@ -172,7 +177,7 @@ def parser():
         default=[],
         help="also require real executions attaining all active cuts, repeat for each WCNF",
     )
-    sub = apps.add_parser("solve", help="solve WCNF, gates or 3-CNF")
+    sub = apps.add_parser("solve", help="solve with a policy or directly from a Boolean task")
     sub.add_argument("policy", type=Path)
     sub.add_argument("instance", type=Path)
     sub.add_argument("--k", type=int)
@@ -244,11 +249,12 @@ def window_tests(path):
 
 def build_policy(args):
     if args.profile in PROFILES:
-        require(args.reuse is None, "--reuse requires a task file")
+        require(args.reuse is None and not args.strategy, "--reuse and --strategy require a task file")
         return profile_policy(args)
     task = read(args.profile)
-    args.profile = tasks.backend(task)
-    if args.reuse or args.profile == tasks.REFERENCE:
+    args.profile = tasks.backend(task) if args.strategy in (None, "enumerate") else None
+    if args.reuse or args.strategy or args.profile == tasks.REFERENCE:
+        require(not (args.reuse and args.strategy), "choose reuse or synthesis")
         require(
             not (
                 args.simple
@@ -263,9 +269,16 @@ def build_policy(args):
             )
             and args.depth is None
             and args.ratio is None,
-            "generation options are unavailable for reuse or enumeration",
+            "profile options are unavailable for reuse or table strategies",
         )
-        return tasks.envelope(task, read(args.reuse) if args.reuse else None)
+        if args.reuse:
+            return tasks.envelope(task, read(args.reuse))
+        if args.strategy == "enumerate":
+            require(args.profile == tasks.REFERENCE, "enumeration wrapper requires an unrecognized task")
+            return tasks.envelope(task, None)
+        from .task_synthesis import synthesize
+
+        return synthesize(task, args.strategy or "auto")
     if args.ratio is None:
         args.ratio = task.get("ratio")
     return tasks.envelope(task, profile_policy(args))
@@ -337,6 +350,93 @@ def profile_policy(args):
     return doc
 
 
+def solve(args, started):
+    """Keep generic strategies and profile execution separate."""
+    policy = read(args.policy)
+    prefix = read(args.prefix) if args.prefix else None
+    trace = [] if args.report else None
+    task = None
+    if policy["format"] == "boolean-task-1":
+        from .task_synthesis import synthesize
+
+        policy = synthesize(policy)
+    if policy["format"] == tasks.POLICY:
+        from verifier.vcsp.task import binding
+
+        executor = binding(policy)
+        task = policy["task"]
+        if executor == "tables":
+            from .table_solver import TableSolver
+
+            require(prefix is None, "table strategies do not take a prefix")
+            solver = TableSolver(
+                policy, libraries=[read(p) for p in args.library], audit=args.audit, trace=trace
+            )
+            ready = time.monotonic()
+            answer = solver.solve(args.instance, args.k)
+            if args.report:
+                save(
+                    args.report,
+                    {
+                        "answer": answer,
+                        "verification": solver.report,
+                        "trace": trace,
+                        "stats": solver.stats,
+                        "load_seconds": ready - started,
+                        "solve_seconds": time.monotonic() - ready,
+                        "peak_kib": peak_kib(),
+                    },
+                )
+            return answer
+        f = tasks.load(task, args.instance)
+        if policy["policy"] is None:
+            require(not args.library and prefix is None, "reference enumeration has no rewrite library")
+            answer = tasks.baseline(f, args.k)
+            if args.report:
+                save(
+                    args.report,
+                    {
+                        "answer": answer,
+                        "verification": verify(policy),
+                        "stats": {"assignments": 2 ** len(f.variables)},
+                    },
+                )
+            return answer
+        policy = policy["policy"]
+    else:
+        f = load_instance(policy["profile"], args.instance)
+
+    from .runtime import Solver
+
+    solver = Solver(policy, library=[read(p) for p in args.library], audit=args.audit, trace=trace)
+    ready = time.monotonic()
+    answer = solver.solve(f, args.k, prefix=prefix)
+    if task and args.audit and answer is not None:
+        original = tasks.load(task, args.instance, explicit=True)
+        selected = set(answer["true"])
+        require(original.value(selected) == f.value(selected), "task adapter changed objective")
+    if args.report:
+        report = dict(solver.report)
+        if task:
+            report.update(task=task["name"], backend=policy["profile"])
+        save(
+            args.report,
+            {
+                "answer": answer,
+                "stats": solver.stats,
+                "verification": report,
+                "prefix": {"scope": "one-instance", "format": prefix["format"], "status": "verified"}
+                if prefix is not None
+                else None,
+                "load_seconds": ready - started,
+                "solve_seconds": time.monotonic() - ready,
+                "peak_kib": peak_kib(),
+                "trace": trace,
+            },
+        )
+    return answer
+
+
 def main(args):
     started = time.monotonic()
     report = {}
@@ -363,6 +463,10 @@ def main(args):
     if cmd == "task":
         task = read(args.task)
         result = {"task": task["name"], "backend": tasks.backend(task)}
+        if result["backend"] == tasks.REFERENCE:
+            from .task_synthesis import synthesize
+
+            result["backend"] = synthesize(task)["policy"]["method"]
         if args.instance:
             f = tasks.load(task, args.instance, explicit=True)
             ones = set(args.true or ())
@@ -402,62 +506,7 @@ def main(args):
             require(all(path.resolve() != item.resolve() for item in inputs), "output overlaps input")
             inputs.append(path)
     if cmd == "solve":
-        from .runtime import Solver
-
-        policy = read(args.policy)
-        task = None
-        if policy["format"] == tasks.POLICY:
-            from verifier.vcsp.task import binding
-
-            binding(policy)
-            task = policy["task"]
-            f = tasks.load(task, args.instance)
-            if policy["policy"] is None:
-                require(not args.library and not args.prefix, "reference enumeration has no rewrite library")
-                answer = tasks.baseline(f, args.k)
-                if args.report:
-                    save(
-                        args.report,
-                        {
-                            "answer": answer,
-                            "verification": verify(policy),
-                            "stats": {"assignments": 2 ** len(f.variables)},
-                        },
-                    )
-                output(answer)
-                return 0
-            policy = policy["policy"]
-        else:
-            f = load_instance(policy["profile"], args.instance)
-        trace = [] if args.report else None
-        solver = Solver(policy, library=[read(p) for p in args.library], audit=args.audit, trace=trace)
-        ready = time.monotonic()
-        prefix = read(args.prefix) if args.prefix else None
-        answer = solver.solve(f, args.k, prefix=prefix)
-        if task and args.audit and answer is not None:
-            original = tasks.load(task, args.instance, explicit=True)
-            selected = set(answer["true"])
-            require(original.value(selected) == f.value(selected), "task adapter changed objective")
-        if args.report:
-            report = dict(solver.report)
-            if task:
-                report.update(task=task["name"], backend=policy["profile"])
-            save(
-                args.report,
-                {
-                    "answer": answer,
-                    "stats": solver.stats,
-                    "verification": report,
-                    "prefix": {"scope": "one-instance", "format": prefix["format"], "status": "verified"}
-                    if prefix is not None
-                    else None,
-                    "load_seconds": ready - started,
-                    "solve_seconds": time.monotonic() - ready,
-                    "peak_kib": peak_kib(),
-                    "trace": trace,
-                },
-            )
-        output(answer)
+        output(solve(args, started))
         return 0
     if cmd == "explain":
         from .explain import explain

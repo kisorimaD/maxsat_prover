@@ -127,3 +127,68 @@ def target_rule(source, target, action):
         return {"scope": "incompatible"}
     require(action in actions(target), "unknown target action")
     return guard(target, action)
+
+
+def eligibility(spec, method):
+    """Proof obligations on one input function. Unary charges are unrestricted."""
+    _, hi = widths(spec)
+    if hi is not None and hi <= 1:
+        return {"scope": "unary"}
+    if method == "cut":
+        if hi != 2 or "table" not in spec:
+            return {"open": "requires a binary table or unary factor"}
+        proof = guard(spec, ["cut"])
+        if proof["scope"] in ("conditional", "impossible"):
+            return {"open": "submodularity not proved for every allowed sign and cost", "guard": proof}
+        return {"scope": "submodular", "guard": proof}
+    if method == "support":
+        if hi is None or hi > 18:
+            return {"open": "support branching requires bounded width <= 18"}
+        if "table" in spec:
+            terms = [v for v in spec["table"].values() if v is not None]
+            values = {v if parameter(v) else price(v) for v in terms}
+            if len(values) > 1:
+                return {"open": "different finite costs may survive restriction"}
+        elif spec["cost"] is not None:
+            return {"open": "soft gate"}
+        return {"scope": "constant-on-support", "width": hi}
+    require(method == "eliminate", "unknown table strategy")
+    return {"scope": "factor", "arity": list(widths(spec))}
+
+
+def preference_proof(spec, bit):
+    """Prove that setting a variable to this bit never increases a row."""
+    width, hi = widths(spec)
+    if "table" not in spec:
+        if hi == 0 or (bit == 1 and not spec["negated"]):
+            return {"scope": "universal"}
+        return {"open": "a gate may prefer the opposite literal"}
+    conditions = Conditions(spec.get("where", []))
+    proved = Counter()
+    for axis in range(width):
+        for value in (0, 1) if spec["negated"] else (bit,):
+            action = ["prefer", axis, value]
+            for test in inequalities(spec, action):
+                scope = conditions.classify(test)
+                if scope not in ("universal", "declared"):
+                    return {
+                        "open": "unproved preference",
+                        "action": action,
+                        "condition": test,
+                        "scope": scope,
+                    }
+                proved[scope] += 1
+    return {"proved": dict(proved)}
+
+
+def dominance(task):
+    """Try both global pins, including variable charges as a separate factor."""
+    unary = {"table": dict(zip("01", task["variable_cost"])), "negated": False}
+    proofs = []
+    for bit in (0, 1):
+        charge = preference_proof(unary, bit)
+        functions = {k: preference_proof(s, bit) for k, s in task["functions"].items()}
+        proofs.append({"bit": bit, "charge": charge, "functions": functions})
+        if "open" not in charge and all("open" not in p for p in functions.values()):
+            return {"pin": proofs[-1]}
+    return {"attempts": {"open": proofs}}

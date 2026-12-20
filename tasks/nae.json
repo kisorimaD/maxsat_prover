@@ -1,0 +1,14 @@
+{
+  "format": "boolean-task-1",
+  "name": "Not-All-Equal 3-SAT",
+  "variable_cost": [0, 0],
+  "functions": {
+    "different": {
+      "negated": true,
+      "table": {
+        "000": null, "001": 0, "010": 0, "011": 0,
+        "100": 0, "101": 0, "110": 0, "111": null
+      }
+    }
+  }
+}
