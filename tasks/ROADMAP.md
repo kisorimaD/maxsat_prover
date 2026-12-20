@@ -3,6 +3,8 @@
 Продолжение [этапов 11–20](../docs/research/research-prover-vcsp-roadmap.md).
 [Запуск и формат файлов](README.md) · [Обоснование оценок](STRATEGIES.md).
 
+Продолжение — [синтез стратегий VCSP на примере Min-Ones, этапы 27–35](ROADMAP-27-35.md).
+
 Пользователь задаёт булев язык одним JSON-файлом. Для решения достаточно
 `python3 -m vcsp solve tasks/nae.json tests/fixtures/vcsp/nae.json`.
 Политика для всего языка и доказательство конкретного преобразования

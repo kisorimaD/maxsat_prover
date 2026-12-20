@@ -299,3 +299,4 @@ python3 -E -S -m vcsp solve tasks/minones.json "$dir/before.json" --prefix obj/t
 оценки для других экземпляров.
 
 [Состояние этапов 21–26 и регрессии](ROADMAP.md)
+· [План этапов 27–35 на примере Min-Ones](ROADMAP-27-35.md)
