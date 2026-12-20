@@ -4,12 +4,21 @@ from vcsp.core import require
 from verifier.v2.fold import check_catalog
 
 
-def verify(doc, expected=None):
+def verify(doc, expected=None, *, task=None):
     kind = doc["format"]
+    if task is not None:
+        require(
+            kind in ("vcsp-task-policy-1", "vcsp-task-rules-1", "vcsp-task-transfer-1"),
+            "expected a task artifact",
+        )
     if kind == "vcsp-task-policy-1":
         from .task import replay
 
-        report = replay(doc)
+        report = replay(doc, task)
+    elif kind in ("vcsp-task-rules-1", "vcsp-task-transfer-1"):
+        from .task_rules import replay
+
+        report = replay(doc, task)
     elif kind == "vcsp-comparison-1":
         from .comparison import replay
 

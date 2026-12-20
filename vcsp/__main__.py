@@ -97,6 +97,11 @@ def parser():
     sub.add_argument("--depth", type=int, default=2)
     sub.add_argument("--limit", type=int, default=500)
     sub.add_argument("--slots", type=int, default=6)
+    sub = generator("rules", "derive guarded actions for a Boolean task")
+    sub.add_argument("task", type=Path)
+    sub = generator("transfer-rules", "check a rule library against a new task")
+    sub.add_argument("source", type=Path)
+    sub.add_argument("task", type=Path)
     sub = generator("compare", "compare two fixed cost tables on a common boundary")
     sub.add_argument("task", type=Path)
     sub.add_argument("left", type=Path)
@@ -484,6 +489,14 @@ def main(args):
                 minimize=args.minimize,
                 report=report,
             )
+    elif cmd == "rules":
+        from .task_synthesis import library
+
+        doc = library(read(args.task))
+    elif cmd == "transfer-rules":
+        from .task_synthesis import transfer
+
+        doc = transfer(read(args.source), read(args.task))
     elif cmd == "compare":
         from verifier.vcsp.comparison import FORMAT, compare
 

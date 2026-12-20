@@ -17,9 +17,7 @@ def main():
     args = parser.parse_args()
     try:
         if args.task:
-            from verifier.vcsp.task import replay
-
-            report = replay(read(args.certificate), read(args.task))
+            report = verify(read(args.certificate), task=read(args.task))
         else:
             report = verify(read(args.certificate), args.policy)
     except (

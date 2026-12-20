@@ -17,6 +17,7 @@ from .core import (
     price,
     rational,
     require,
+    total,
 )
 
 POLICY = "vcsp-task-policy-1"
@@ -61,7 +62,7 @@ def bind(terms, params, where=()):
         return env[x] if parameter(x) else constant(x)
 
     for left, relation, right in where:
-        a, b = sum(map(value, left)), sum(map(value, right))
+        a, b = total(map(value, left)), total(map(value, right))
         require({"<=": a <= b, "==": a == b, ">=": a >= b}[relation], "table condition failed")
     return tuple(map(value, terms))
 
@@ -119,8 +120,8 @@ def validate(spec):
             integer(spec["cost"], 1)
 
 
-def backend(task):
-    """Conservative inclusion in the domains of existing executors."""
+def validate_task(task):
+    """Validate a declaration independently of the choice of strategy."""
     fields(task, "format", "name", "variable_cost", "functions", *(["ratio"] if "ratio" in task else []))
     require(
         task["format"] == "boolean-task-1" and type(task["name"]) is str and task["name"].strip(),
@@ -133,6 +134,19 @@ def backend(task):
     for name, spec in functions.items():
         require(type(name) is str and name.strip(), "empty function name")
         validate(spec)
+    if "ratio" in task:
+        r = rational(task["ratio"])
+        require(_profile(task) == "signed" and 0 <= r <= 100 and r.denominator <= 100, "invalid signed ratio")
+
+
+def backend(task):
+    """Conservative inclusion in the domains of existing profile executors."""
+    validate_task(task)
+    return _profile(task)
+
+
+def _profile(task):
+    charge, functions = task["variable_cost"], task["functions"]
     gates = [gate(s) for s in functions.values()]
     unary = None if any(map(parameter, charge)) else bind(charge, {})
     result = REFERENCE
@@ -145,9 +159,6 @@ def backend(task):
             result = "minones"
         if unary == (0, 0) and all(cost is not None for _, cost in gates):
             result = "signed" if any(op == "and" for op, _ in gates) else "weighted"
-    if "ratio" in task:
-        r = rational(task["ratio"])
-        require(result == "signed" and 0 <= r <= 100 and r.denominator <= 100, "invalid signed ratio")
     return result
 
 
@@ -200,11 +211,15 @@ def in_language(task, f):
 
 def instance(task, data, *, explicit=False):
     """Expand even recognized gates to their declared tables when auditing."""
-    profile = backend(task)
-    if explicit and profile != REFERENCE:
-        # Validate cross-factor conditions before interpreting original table keys.
-        instance(task, data)
-    ref = explicit or profile == REFERENCE
+    if explicit:
+        validate_task(task)
+        if "ratio" in task:
+            # Validate the cross-factor condition before expanding recognized gates.
+            instance(task, data)
+        profile = REFERENCE
+    else:
+        profile = backend(task)
+    ref = profile == REFERENCE
     vars_key = ["variables"] if any(map(parameter, task["variable_cost"])) else []
     fields(data, "n", "rows", *vars_key)
     n = integer(data["n"])
@@ -235,15 +250,18 @@ def instance(task, data, *, explicit=False):
 
 
 def load(task, path, *, explicit=False):
-    profile = backend(task)
     text = Path(path).read_text(encoding="utf-8")
     if text.lstrip().startswith("{"):
         data = loads(text)
         if "format" not in data:
             return instance(task, data, explicit=explicit)
+    profile = backend(task)
     require(profile != REFERENCE, 'expected JSON with "n" and "rows"')
     f = load_instance(profile, path)
     in_language(task, f)
+    if explicit:
+        costs = bind(task["variable_cost"], {})
+        return CostSum(f.factors + tuple(Factor("table", (x,), costs) for x in sorted(f.variables)))
     return f
 
 
