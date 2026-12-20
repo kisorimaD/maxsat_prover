@@ -10,6 +10,8 @@ from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 REFERENCE = ROOT / "weighted_maxsat_np/minones"
+if not REFERENCE.is_dir():
+    REFERENCE = ROOT.parent / "weighted_maxsat_np/minones"
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(REFERENCE))
 import synthesize

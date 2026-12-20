@@ -1,0 +1,18 @@
+# Build and test outputs
+/obj/
+/maxsat_prover
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# Generated certificates
+/pre_certificate.jsonl
+/proof_tree.json
+/verification_assumptions.json
+/weighted_pre_certificate.jsonl
+/weighted_proof.json
+/weighted_assumptions.json
+
+# Optional reference checkout
+/weighted_maxsat_np

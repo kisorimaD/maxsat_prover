@@ -6,7 +6,10 @@ from random import Random
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'weighted_maxsat_np/weighted'))
+REFERENCE = ROOT / "weighted_maxsat_np/weighted"
+if not REFERENCE.is_dir():
+    REFERENCE = ROOT.parent / "weighted_maxsat_np/weighted"
+sys.path.insert(0, str(REFERENCE))
 import check_priority
 import priority as reference
 import verify as reference_tests

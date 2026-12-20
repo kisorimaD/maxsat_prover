@@ -344,8 +344,10 @@ onwards, with a checked base and monotone ratio.
 The numerical [regression table](tests/fixtures/priority/reference.json)
 maps all 78 research constraints to proof nodes. Tests generate the
 certificate in a temporary project without this table or the research
-checkout. With a neighbouring checkout at `weighted_maxsat_np/`, run
-`make check-weighted-reference` for differential tests.
+checkout. For differential tests, put the research checkout at
+`../weighted_maxsat_np/` and run `make check-weighted-reference` or
+`make check-minones-reference`. An existing `weighted_maxsat_np/` inside
+the project takes precedence.
 
 ```sh
 python3 -m priority.solve tests/fixtures/priority/five-0.wcnf --witness \
