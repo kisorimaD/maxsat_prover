@@ -102,6 +102,24 @@ def parser():
     sub = generator("transfer-rules", "check a rule library against a new task")
     sub.add_argument("source", type=Path)
     sub.add_argument("task", type=Path)
+    sub = generator("chain", "check conversions and lift a terminal optimum")
+    sub.add_argument("task", type=Path)
+    sub.add_argument("instance", type=Path)
+    sub.add_argument(
+        "--step",
+        action="append",
+        nargs=3,
+        default=[],
+        metavar=("TASK", "INSTANCE", "PORTS"),
+        help="next declaration, instance, comma-separated port numbers or -",
+    )
+    sub.add_argument(
+        "--project",
+        action="append",
+        default=[],
+        metavar="PORTS",
+        help="after manual steps, synthesize a table on these ports (comma-separated or -)",
+    )
     sub = generator("compare", "compare two fixed cost tables on a common boundary")
     sub.add_argument("task", type=Path)
     sub.add_argument("left", type=Path)
@@ -351,7 +369,7 @@ def profile_policy(args):
 
 
 def solve(args, started):
-    """Keep generic strategies and profile execution separate."""
+    """Keep task chains, generic strategies and profile execution separate."""
     policy = read(args.policy)
     prefix = read(args.prefix) if args.prefix else None
     trace = [] if args.report else None
@@ -365,10 +383,25 @@ def solve(args, started):
 
         executor = binding(policy)
         task = policy["task"]
+        if prefix is not None and prefix.get("format") == "vcsp-task-chain-1":
+            from verifier.vcsp.task_rules import same
+
+            from .core import integer, price
+
+            require(not args.library, "a fixed chain does not use a library")
+            require(verify(policy)["status"] == "verified", "incomplete policy")
+            same(prefix["states"][0]["instance"], read(args.instance), "wrong initial instance")
+            checked = verify(prefix, task=task)
+            answer = checked["answer"]
+            if args.k is not None and price(prefix["cost"]) > integer(args.k):
+                answer = None
+            if args.report:
+                save(args.report, {"answer": answer, "verification": checked})
+            return answer
         if executor == "tables":
             from .table_solver import TableSolver
 
-            require(prefix is None, "table strategies do not take a prefix")
+            require(prefix is None, "expected a task chain")
             solver = TableSolver(
                 policy, libraries=[read(p) for p in args.library], audit=args.audit, trace=trace
             )
@@ -477,6 +510,9 @@ def main(args):
         output(result)
         return 0
     inputs = []
+    if cmd == "chain":
+        for task_path, instance_path, _ in args.step:
+            inputs.extend([Path(task_path), Path(instance_path)])
     if cmd == "policy" and args.profile not in PROFILES:
         inputs.append(Path(args.profile))
     for key in (
@@ -546,6 +582,18 @@ def main(args):
         from .task_synthesis import transfer
 
         doc = transfer(read(args.source), read(args.task))
+    elif cmd == "chain":
+        from .task_chain import chain, projection
+
+        states = [{"task": read(args.task), "instance": read(args.instance)}]
+        boundaries = []
+        for task_path, instance_path, ports in args.step:
+            states.append({"task": read(task_path), "instance": read(instance_path)})
+            boundaries.append([] if ports == "-" else list(map(int, ports.split(","))))
+        for ports in args.project:
+            boundaries.append([] if ports == "-" else list(map(int, ports.split(","))))
+            states.append(projection(states[-1], boundaries[-1]))
+        doc = chain(states, boundaries)
     elif cmd == "compare":
         from verifier.vcsp.comparison import FORMAT, compare
 

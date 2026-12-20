@@ -8,7 +8,7 @@ def verify(doc, expected=None, *, task=None):
     kind = doc["format"]
     if task is not None:
         require(
-            kind in ("vcsp-task-policy-1", "vcsp-task-rules-1", "vcsp-task-transfer-1"),
+            kind in ("vcsp-task-policy-1", "vcsp-task-chain-1", "vcsp-task-rules-1", "vcsp-task-transfer-1"),
             "expected a task artifact",
         )
     if kind == "vcsp-task-policy-1":
@@ -17,6 +17,10 @@ def verify(doc, expected=None, *, task=None):
         report = replay(doc, task)
     elif kind in ("vcsp-task-rules-1", "vcsp-task-transfer-1"):
         from .task_rules import replay
+
+        report = replay(doc, task)
+    elif kind == "vcsp-task-chain-1":
+        from .task_chain import replay
 
         report = replay(doc, task)
     elif kind == "vcsp-comparison-1":
@@ -54,7 +58,7 @@ def verify(doc, expected=None, *, task=None):
         report = replay(doc)
     elif kind == "weighted-fold-v2":
         n, reductions = check_catalog(doc)
-        report = dict(status="verified", scope="pair-catalog", classes=n, reductions=reductions)
+        report = {"status": "verified", "scope": "pair-catalog", "classes": n, "reductions": reductions}
     elif kind == "vcsp-transfer-1":
         from .transfer import replay
 

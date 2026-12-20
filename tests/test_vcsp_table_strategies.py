@@ -1,14 +1,19 @@
 """Profile-free task synthesis, hostile certificates and exhaustive small oracles."""
 
+import json
+import subprocess
+import sys
 import unittest
 from copy import deepcopy
 from itertools import combinations, product
 from pathlib import Path
 from random import Random
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from vcsp.core import INF, encoded, price, read, total
 from vcsp.table_solver import TableSolver
+from vcsp.task_chain import chain, projection
 from vcsp.task_synthesis import library, synthesize, transfer
 from vcsp.tasks import envelope, instance
 from verifier.vcsp.dispatch import verify
@@ -23,6 +28,10 @@ def task(name):
 
 def sample(name):
     return read(FIX / "vcsp" / (name + ".json"))
+
+
+def side(name, file):
+    return {"task": task(name), "instance": sample(file)}
 
 
 def check_solution(case, solver, data):
@@ -278,3 +287,71 @@ class Strategies(unittest.TestCase):
             doc["policy"]["coverage"] = {}
             with self.assertRaises(ValueError):
                 verify(doc)
+
+
+class Chains(unittest.TestCase):
+    def test_lift_and_corruption(self):
+        a, b = side("minones", "before"), side("mixed", "charged")
+        c = projection(b, [1])
+        d = projection(c, [])
+        doc = chain([a, b, c, d], [[1, 2], [1], []])
+        report = verify(doc, task=a["task"])
+        self.assertEqual(report["answer"], {"cost": 1, "true": [3]})
+        self.assertEqual((report["shift"], report["evaluations"]), (1, 22))
+        for change in (
+            lambda x: x["steps"][0].update(shift=1),
+            lambda x: x["steps"][1].update(evaluations=3),
+            lambda x: x["steps"][0].update(ports=[1, 1]),
+            lambda x: x["states"][1]["instance"]["rows"][1][2].update(weight=0),
+            lambda x: x["states"][2]["task"]["functions"]["boundary"]["table"].update({"1": 1}),
+            lambda x: x["path"].__setitem__(1, [1]),
+            lambda x: x["path"].__setitem__(0, []),
+            lambda x: x.update(cost=True),
+            lambda x: x.update(evaluations=23),
+            lambda x: x.update(shift=0),
+        ):
+            bad = deepcopy(doc)
+            change(bad)
+            with self.assertRaises(ValueError):
+                verify(bad)
+        with self.assertRaises(ValueError):
+            chain([a, side("minones", "after")], [[1, 2]])
+
+    def test_infeasible_and_negative_shift(self):
+        a = side("weighted-minones", "weighted-minones")
+        b = projection(a, [3, 1])
+        doc = chain([b, a], [[1, 3]])
+        self.assertEqual(verify(doc)["shift"], "-5/2")
+        a["instance"]["rows"].append(["clause", []])
+        b = projection(a, [])
+        self.assertIsNone(verify(chain([a, b], [[]]))["answer"])
+        with self.assertRaises(ValueError):
+            projection(a, [0])
+        with self.assertRaises(ValueError):
+            projection(a, [2, 2])
+
+    def test_offline_cli(self):
+        def run(*cmd, status=0):
+            p = subprocess.run(
+                [sys.executable, "-E", "-S", *cmd], cwd=ROOT, capture_output=True, text=True, check=False
+            )
+            self.assertEqual(p.returncode, status, p.stderr + p.stdout)
+            return json.loads(p.stdout) if p.stdout else None
+
+        with TemporaryDirectory() as directory:
+            out = Path(directory) / "certificate"
+            lib = Path(directory) / "library"
+            spec = ROOT / "tasks/max-cut.json"
+            data = FIX / "vcsp/triangle.json"
+            run("-m", "vcsp", "rules", spec, "--out", lib)
+            run("-m", "vcsp", "transfer-rules", lib, spec, "--out", out)
+            run("verify_vcsp.py", out, "--task", spec)
+            result = run("-m", "vcsp", "solve", spec, data, "--library", out, "--audit")
+            self.assertEqual(result["cost"], 1)
+            run("-m", "vcsp", "policy", spec, "--strategy", "cut", "--out", out, status=1)
+            self.assertIn("open", run("verify_vcsp.py", out, status=1))
+            run("-m", "vcsp", "solve", out, data, status=1)
+            run("-m", "vcsp", "chain", spec, data, "--project", "1,2", "--project", "-", "--out", out)
+            run("verify_vcsp.py", out, "--task", spec)
+            self.assertEqual(run("-m", "vcsp", "solve", spec, data, "--prefix", out)["cost"], 1)
+            run("-m", "vcsp", "solve", spec, FIX / "vcsp/after.json", "--prefix", out, status=1)
