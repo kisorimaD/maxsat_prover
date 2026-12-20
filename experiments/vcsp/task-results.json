@@ -1,0 +1,336 @@
+{
+  "binary": {
+    "auto": {
+      "answer": {
+        "cost": 0,
+        "true": [
+          1,
+          2
+        ]
+      },
+      "assumptions": [],
+      "backend": "cut",
+      "parameter": "polynomial",
+      "q": "1",
+      "scope": "all-inputs",
+      "status": "verified"
+    },
+    "default": {
+      "answer": {
+        "cost": 0,
+        "true": [
+          1,
+          2
+        ]
+      },
+      "assumptions": [],
+      "backend": "cut",
+      "parameter": "polynomial",
+      "q": "1",
+      "scope": "all-inputs",
+      "status": "verified"
+    },
+    "fixture": "vcsp/binary.json",
+    "optimum": 0
+  },
+  "max-cut": {
+    "auto": {
+      "answer": {
+        "cost": 1,
+        "true": [
+          1
+        ]
+      },
+      "assumptions": [],
+      "backend": "eliminate",
+      "parameter": "sum(max(arity-1,0))",
+      "q": "629961/500000",
+      "scope": "all-inputs",
+      "status": "verified"
+    },
+    "default": {
+      "answer": {
+        "cost": 1,
+        "true": [
+          1
+        ]
+      },
+      "assumptions": [],
+      "backend": "eliminate",
+      "parameter": "sum(max(arity-1,0))",
+      "q": "629961/500000",
+      "scope": "all-inputs",
+      "status": "verified"
+    },
+    "fixture": "vcsp/triangle.json",
+    "optimum": 1
+  },
+  "minones": {
+    "auto": {
+      "answer": {
+        "cost": 3,
+        "true": [
+          1,
+          5,
+          7
+        ]
+      },
+      "assumptions": [],
+      "backend": "support",
+      "parameter": "n",
+      "q": "1839287/1000000",
+      "scope": "all-inputs",
+      "status": "verified"
+    },
+    "default": {
+      "answer": {
+        "ones": 3,
+        "true": [
+          1,
+          5,
+          6
+        ]
+      },
+      "assumptions": [],
+      "backend": "minones",
+      "parameter": "k",
+      "q": "2732050807569/1000000000000",
+      "scope": "all-inputs",
+      "status": "verified"
+    },
+    "fixture": "minones/coupled.cnf",
+    "optimum": 3
+  },
+  "mixed": {
+    "auto": {
+      "answer": {
+        "cost": 1,
+        "true": []
+      },
+      "assumptions": [],
+      "backend": "eliminate",
+      "parameter": "sum(max(arity-1,0))",
+      "q": "707107/500000",
+      "scope": "all-inputs",
+      "status": "verified"
+    },
+    "default": {
+      "answer": {
+        "cost": 1,
+        "true": []
+      },
+      "assumptions": [],
+      "backend": "eliminate",
+      "parameter": "sum(max(arity-1,0))",
+      "q": "707107/500000",
+      "scope": "all-inputs",
+      "status": "verified"
+    },
+    "fixture": "vcsp/charged.json",
+    "optimum": 1
+  },
+  "nae": {
+    "auto": {
+      "answer": {
+        "cost": 0,
+        "true": [
+          1,
+          3,
+          4
+        ]
+      },
+      "assumptions": [],
+      "backend": "support",
+      "parameter": "n",
+      "q": "1839287/1000000",
+      "scope": "all-inputs",
+      "status": "verified"
+    },
+    "default": {
+      "answer": {
+        "cost": 0,
+        "true": [
+          1,
+          3,
+          4
+        ]
+      },
+      "assumptions": [],
+      "backend": "support",
+      "parameter": "n",
+      "q": "1839287/1000000",
+      "scope": "all-inputs",
+      "status": "verified"
+    },
+    "fixture": "vcsp/nae.json",
+    "optimum": 0
+  },
+  "signed": {
+    "auto": {
+      "answer": {
+        "cost": 6,
+        "true": [
+          2,
+          4,
+          5
+        ]
+      },
+      "assumptions": [],
+      "backend": "eliminate",
+      "parameter": "sum(max(arity-1,0))",
+      "q": "707107/500000",
+      "scope": "all-inputs",
+      "status": "verified"
+    },
+    "default": {
+      "answer": {
+        "penalty": 6,
+        "reward": 11,
+        "true": [
+          1,
+          2,
+          3,
+          5,
+          6
+        ]
+      },
+      "assumptions": [],
+      "backend": "signed",
+      "parameter": "m",
+      "q": "2",
+      "ratio": 0,
+      "scope": "all-inputs",
+      "status": "verified"
+    },
+    "fixture": "signed/example.gates",
+    "optimum": 6
+  },
+  "signed-r1": {
+    "assumptions": [],
+    "backend": "signed",
+    "parameter": "m",
+    "q": "1294427191/800000000",
+    "ratio": 1,
+    "scope": "restricted-weights",
+    "status": "verified"
+  },
+  "signed-r3": {
+    "assumptions": [],
+    "backend": "signed",
+    "parameter": "m",
+    "q": "302575279373/200000000000",
+    "ratio": 3,
+    "scope": "restricted-weights",
+    "status": "verified"
+  },
+  "signed-r6": {
+    "assumptions": [],
+    "backend": "signed",
+    "parameter": "m",
+    "q": "91168488019/62500000000",
+    "ratio": 6,
+    "scope": "restricted-weights",
+    "status": "verified"
+  },
+  "vertex-cover": {
+    "auto": {
+      "answer": {
+        "cost": 2,
+        "true": [
+          1,
+          2
+        ]
+      },
+      "assumptions": [],
+      "backend": "support",
+      "parameter": "n",
+      "q": "809017/500000",
+      "scope": "all-inputs",
+      "status": "verified"
+    },
+    "default": {
+      "answer": {
+        "ones": 2,
+        "true": [
+          1,
+          2
+        ]
+      },
+      "assumptions": [],
+      "backend": "minones",
+      "parameter": "k",
+      "q": "2732050807569/1000000000000",
+      "scope": "all-inputs",
+      "status": "verified"
+    },
+    "fixture": "vcsp/triangle.json",
+    "optimum": 2
+  },
+  "weighted": {
+    "auto": {
+      "answer": {
+        "cost": 258320,
+        "true": [
+          1
+        ]
+      },
+      "assumptions": [],
+      "backend": "eliminate",
+      "parameter": "sum(max(arity-1,0))",
+      "q": "707107/500000",
+      "scope": "all-inputs",
+      "status": "verified"
+    },
+    "default": {
+      "answer": {
+        "penalty": 258320,
+        "reward": 8131000,
+        "true": [
+          1
+        ]
+      },
+      "assumptions": [],
+      "backend": "weighted",
+      "parameter": "m",
+      "q": "648693349247/500000000000",
+      "scope": "all-inputs",
+      "status": "verified"
+    },
+    "fixture": "priority/mixed-g5.wcnf",
+    "optimum": 258320
+  },
+  "weighted-minones": {
+    "auto": {
+      "answer": {
+        "cost": "5/2",
+        "true": [
+          2,
+          3
+        ]
+      },
+      "assumptions": [],
+      "backend": "support",
+      "parameter": "n",
+      "q": "1839287/1000000",
+      "scope": "all-inputs",
+      "status": "verified"
+    },
+    "default": {
+      "answer": {
+        "cost": "5/2",
+        "true": [
+          2,
+          3
+        ]
+      },
+      "assumptions": [],
+      "backend": "support",
+      "parameter": "n",
+      "q": "1839287/1000000",
+      "scope": "all-inputs",
+      "status": "verified"
+    },
+    "fixture": "vcsp/weighted-minones.json",
+    "optimum": "5/2"
+  }
+}
